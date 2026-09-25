@@ -1,7 +1,7 @@
 """
 UI Module
-Handles modern AR HUD, radial dwell-time progress animations,
-and touchless color palette pop-ups.
+Handles modern AR HUD, studio canvas generation, radial dwell-time progress animations,
+interactive color palette pop-ups, and status feedback banners.
 """
 
 import cv2
@@ -21,59 +21,108 @@ class UIOverlay:
     ]
 
     @staticmethod
+    def create_studio_canvas(w, h):
+        """
+        Generates a clean architectural CAD/design studio canvas
+        with a subtle 3D perspective floor grid.
+        """
+        canvas = np.zeros((h, w, 3), dtype=np.uint8)
+
+        # Gradient background from deep slate to charcoal
+        for y in range(h):
+            ratio = y / h
+            b = int(24 + ratio * 12)
+            g = int(26 + ratio * 13)
+            r = int(32 + ratio * 14)
+            canvas[y, :] = (b, g, r)
+
+        # Perspective floor grid in lower half
+        horizon_y = int(h * 0.44)
+        grid_color = (46, 50, 60)
+        accent_grid = (68, 76, 92)
+
+        # Horizontal perspective grid lines
+        for i in range(12):
+            t = (i / 11) ** 1.75
+            gy = int(horizon_y + t * (h - horizon_y))
+            col = accent_grid if i % 3 == 0 else grid_color
+            cv2.line(canvas, (0, gy), (w, gy), col, 1, cv2.LINE_AA)
+
+        # Perspective radiating depth lines
+        center_x = w // 2
+        for offset in range(-w, w * 2, 70):
+            pt_horizon = (int(center_x + (offset - center_x) * 0.18), horizon_y)
+            pt_bottom = (offset, h)
+            cv2.line(canvas, pt_horizon, pt_bottom, grid_color, 1, cv2.LINE_AA)
+
+        # Floor center anchor crosshair
+        anchor_y = int(h * 0.68)
+        cv2.drawMarker(canvas, (center_x, anchor_y), (80, 200, 230), cv2.MARKER_CROSS, 18, 1, cv2.LINE_AA)
+
+        return canvas
+
+    @staticmethod
     def draw_hud(frame, fps, mode_text, instructions=None):
         """Draws top status bar with glassmorphism aesthetic."""
         h, w = frame.shape[:2]
 
-        # Top bar overlay
-        bar_height = 48
+        bar_height = 46
         overlay = frame.copy()
-        cv2.rectangle(overlay, (0, 0), (w, bar_height), (20, 20, 25), -1)
-        cv2.addWeighted(overlay, 0.75, frame, 0.25, 0, frame)
+        cv2.rectangle(overlay, (0, 0), (w, bar_height), (18, 20, 25), -1)
+        cv2.addWeighted(overlay, 0.8, frame, 0.2, 0, frame)
 
-        # Bottom subtle accent line
-        cv2.line(frame, (0, bar_height), (w, bar_height), (0, 200, 255), 2)
+        # Accent line
+        cv2.line(frame, (0, bar_height), (w, bar_height), (0, 215, 255), 2)
 
         # Title & Mode
-        cv2.putText(frame, "InteriorAR", (15, 32), cv2.FONT_HERSHEY_DUPLEX, 0.75, (255, 255, 255), 2, cv2.LINE_AA)
-        cv2.putText(frame, f"|  Mode: {mode_text}", (150, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 200), 2, cv2.LINE_AA)
+        cv2.putText(frame, "InteriorAR Studio", (16, 30), cv2.FONT_HERSHEY_DUPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
+        cv2.putText(frame, f"|  Mod: {mode_text}", (235, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (0, 255, 200), 2, cv2.LINE_AA)
 
-        # FPS on top right
+        # FPS indicator
         fps_text = f"{int(fps)} FPS"
-        cv2.putText(frame, fps_text, (w - 110, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 120), 2, cv2.LINE_AA)
-
-        # Optional bottom instruction bar
-        if instructions:
-            inst_bar_y = h - 35
-            overlay_b = frame.copy()
-            cv2.rectangle(overlay_b, (0, inst_bar_y), (w, h), (15, 15, 20), -1)
-            cv2.addWeighted(overlay_b, 0.7, frame, 0.3, 0, frame)
-            cv2.putText(frame, instructions, (20, h - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (200, 220, 220), 1, cv2.LINE_AA)
+        cv2.putText(frame, fps_text, (w - 105, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (0, 255, 120), 2, cv2.LINE_AA)
 
     @staticmethod
-    def draw_radial_progress(frame, center, progress, radius=32):
-        """
-        Draws an animated circular progress dial around the cursor/finger during dwell-time.
-        """
-        if progress <= 0:
+    def draw_status_banner(frame, message, status_type="INFO"):
+        """Draws a prominent, elegant feedback banner at the bottom of the screen."""
+        h, w = frame.shape[:2]
+        banner_h = 44
+        by = h - banner_h - 14
+        bx1 = 30
+        bx2 = w - 30
+
+        overlay = frame.copy()
+        if status_type == "HOLDING":
+            bg_col = (20, 40, 45)
+            border_col = (0, 230, 255)
+        elif status_type == "SUCCESS":
+            bg_col = (18, 42, 26)
+            border_col = (0, 255, 120)
+        else:
+            bg_col = (22, 24, 30)
+            border_col = (85, 90, 105)
+
+        cv2.rectangle(overlay, (bx1, by), (bx2, by + banner_h), bg_col, -1)
+        cv2.addWeighted(overlay, 0.85, frame, 0.15, 0, frame)
+        cv2.rectangle(frame, (bx1, by), (bx2, by + banner_h), border_col, 1, cv2.LINE_AA)
+
+        cv2.putText(frame, message, (bx1 + 18, by + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.54, (245, 245, 250), 1, cv2.LINE_AA)
+
+    @staticmethod
+    def draw_pip_camera(frame, camera_feed, pos=(20, 60), size=(180, 115)):
+        """Draws small Picture-In-Picture camera monitor with cyan HUD border."""
+        if camera_feed is None:
+            return
+        x, y = pos
+        pw, ph = size
+        h, w = frame.shape[:2]
+        if y + ph > h or x + pw > w:
             return
 
-        cx, cy = int(center[0]), int(center[1])
-
-        # Background track
-        cv2.circle(frame, (cx, cy), radius, (80, 80, 80), 2, lineType=cv2.LINE_AA)
-
-        # Arc calculation: -90 degrees is top
-        end_angle = -90 + int(progress * 360)
-
-        # Dynamic color: changes from yellow to green as it fills
-        g = int(min(255, progress * 255))
-        r = int(max(0, (1.0 - progress) * 255))
-        b = 50
-        fill_color = (b, g, r)
-
-        cv2.ellipse(frame, (cx, cy), (radius, radius), 0, -90, end_angle, fill_color, 4, lineType=cv2.LINE_AA)
-        cv2.circle(frame, (cx, cy), 4, fill_color, -1, lineType=cv2.LINE_AA)
+        pip_small = cv2.resize(camera_feed, (pw, ph))
+        frame[y:y+ph, x:x+pw] = pip_small
+        cv2.rectangle(frame, (x, y), (x + pw, y + ph), (0, 215, 255), 1, cv2.LINE_AA)
+        cv2.putText(frame, "CANLI KAMERA (V: Gizle)", (x + 8, y + 16), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 215, 255), 1, cv2.LINE_AA)
 
     @classmethod
     def draw_palette_menu(cls, frame, item_pos):
@@ -98,24 +147,24 @@ class UIOverlay:
             overlay,
             (start_x - pad, start_y - pad - 20),
             (start_x + total_w + pad, start_y + btn_size + pad),
-            (25, 25, 30),
+            (22, 24, 30),
             -1
         )
-        cv2.addWeighted(overlay, 0.85, frame, 0.15, 0, frame)
+        cv2.addWeighted(overlay, 0.88, frame, 0.12, 0, frame)
 
         # Border
         cv2.rectangle(
             frame,
             (start_x - pad, start_y - pad - 20),
             (start_x + total_w + pad, start_y + btn_size + pad),
-            (0, 200, 255),
+            (0, 215, 255),
             1,
             cv2.LINE_AA
         )
 
         cv2.putText(
             frame,
-            "CUSTOMIZE COLOR & ROTATION",
+            "MOBILYA RENK & DONDURME MENUSU",
             (start_x, start_y - 6),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.42,
@@ -129,12 +178,10 @@ class UIOverlay:
             bx = start_x + i * (btn_size + gap)
             by = start_y
 
-            # Button circle
             center = (bx + btn_size // 2, by + btn_size // 2)
             cv2.circle(frame, center, btn_size // 2, item["bgr"], -1, lineType=cv2.LINE_AA)
             cv2.circle(frame, center, btn_size // 2, (255, 255, 255), 2, lineType=cv2.LINE_AA)
 
-            # Icon text for actions
             if item.get("action") == "rotate":
                 cv2.putText(frame, "ROT", (bx + 8, by + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (0, 0, 0), 1, cv2.LINE_AA)
             elif item.get("action") == "close":
