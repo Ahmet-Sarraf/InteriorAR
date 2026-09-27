@@ -1,7 +1,7 @@
 """
 Furniture Module
 Handles 3D OBJ loading, perspective projection, spatial transformation (translate, scale, rotate),
-color tinting, and rendering onto the camera feed.
+color tinting, grounding contact shadows, and realistic isometric rendering.
 """
 
 import os
@@ -40,16 +40,13 @@ class OBJModel:
                 elif parts[0] == 'usemtl' and len(parts) > 1:
                     self.current_mat = parts[1]
                 elif parts[0] == 'v' and len(parts) >= 4:
-                    # OBJ coordinates: x, y, z
                     vx, vy, vz = float(parts[1]), float(parts[2]), float(parts[3])
                     self.vertices.append([vx, vy, vz])
                 elif parts[0] == 'f' and len(parts) >= 4:
                     face_v = []
                     for p in parts[1:]:
                         idx = int(p.split('/')[0])
-                        # OBJ indices are 1-based; convert to 0-based
                         face_v.append(idx - 1 if idx > 0 else len(self.vertices) + idx)
-                    # Triangulate or keep polygons
                     self.faces.append(face_v)
                     self.face_materials.append(self.current_mat)
 
@@ -67,7 +64,6 @@ class OBJModel:
                 if parts[0] == 'newmtl' and len(parts) > 1:
                     curr_mat = parts[1]
                 elif parts[0] == 'Kd' and len(parts) >= 4 and curr_mat:
-                    # RGB in 0..1 to BGR in 0..255
                     r, g, b = float(parts[1]), float(parts[2]), float(parts[3])
                     self.materials[curr_mat] = (int(b * 255), int(g * 255), int(r * 255))
 
@@ -89,22 +85,24 @@ class FurnitureItem:
     """
     Represents an interactive AR furniture item placed in the room.
     """
-    def __init__(self, name, obj_path, initial_pos=(320, 320), initial_scale=220.0):
+    def __init__(self, name, obj_path, initial_pos=(320, 320), initial_scale=250.0):
         self.name = name
         self.model = OBJModel(obj_path)
         self.pos = np.array(initial_pos, dtype=np.float32)  # (x, y) screen pixels
         self.scale = float(initial_scale)                   # scale in pixels
-        self.rotation_y = 45.0                             # degrees
-        self.rotation_x = -15.0                            # pitch tilt
+        # 215 deg yaw and 16 deg pitch places the model in a natural front-facing isometric orientation
+        self.rotation_y = 215.0
+        self.rotation_x = 16.0
         self.custom_color = None                           # (B, G, R) override for primary material
         self.is_grabbed = False
         self.bounding_box = (0, 0, 0, 0)                   # (x1, y1, x2, y2)
 
     def contains_point(self, pt):
         """Checks if a 2D screen coordinate (x, y) falls inside the item's interaction area."""
+        if pt is None:
+            return False
         x, y = pt
         x1, y1, x2, y2 = self.bounding_box
-        # Expand hit-box slightly for smooth touchless interaction
         pad = 25
         return (x1 - pad <= x <= x2 + pad) and (y1 - pad <= y <= y2 + pad)
 
@@ -116,7 +114,8 @@ class FurnitureItem:
 
     def render(self, frame, draw_wireframe=False):
         """
-        Renders the 3D model onto the frame using perspective projection and depth sorting.
+        Renders the 3D model onto the frame using perspective projection,
+        contact floor shadow, and depth sorting (Painter's Algorithm).
         """
         if len(self.model.vertices) == 0:
             return
@@ -163,7 +162,17 @@ class FurnitureItem:
         y2 = min(h, int(np.max(screen_y)))
         self.bounding_box = (x1, y1, x2, y2)
 
-        # Painter's Algorithm: Sort faces by average depth (furthest to closest)
+        # 1. Render soft contact floor shadow beneath furniture
+        if x2 > x1 and y2 > y1:
+            shadow_cx = int(self.pos[0])
+            shadow_cy = y2 - 4
+            sw = max(12, int((x2 - x1) * 0.42))
+            sh = max(5, int(sw * 0.28))
+            overlay_s = frame.copy()
+            cv2.ellipse(overlay_s, (shadow_cx, shadow_cy), (sw, sh), 0, 0, 360, (10, 12, 16), -1, lineType=cv2.LINE_AA)
+            cv2.addWeighted(overlay_s, 0.42, frame, 0.58, 0, frame)
+
+        # 2. Painter's Algorithm: Sort faces by average depth (furthest to closest)
         face_depths = []
         for f in self.model.faces:
             fz = np.mean(depth_z[f])
@@ -171,8 +180,8 @@ class FurnitureItem:
 
         sorted_indices = np.argsort(face_depths)
 
-        # Directional light source from top-right-front
-        light_dir = np.array([0.4, -0.8, 0.5], dtype=np.float32)
+        # Directional light source from top-front-right
+        light_dir = np.array([0.35, 0.85, -0.55], dtype=np.float32)
         light_dir /= np.linalg.norm(light_dir)
 
         # Render faces
@@ -193,7 +202,7 @@ class FurnitureItem:
             if norm_len > 1e-6:
                 normal /= norm_len
                 # Lambertian diffuse shading
-                intensity = max(0.25, float(np.dot(normal, light_dir)))
+                intensity = max(0.28, float(np.dot(normal, light_dir)))
             else:
                 intensity = 0.7
 

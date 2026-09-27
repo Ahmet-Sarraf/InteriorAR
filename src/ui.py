@@ -1,7 +1,7 @@
 """
 UI Module
 Handles modern AR HUD, studio canvas generation, radial dwell-time progress animations,
-interactive color palette pop-ups, and status feedback banners.
+interactive color palette pop-ups, and top-docked status feedback banners.
 """
 
 import cv2
@@ -69,44 +69,50 @@ class UIOverlay:
         bar_height = 46
         overlay = frame.copy()
         cv2.rectangle(overlay, (0, 0), (w, bar_height), (18, 20, 25), -1)
-        cv2.addWeighted(overlay, 0.8, frame, 0.2, 0, frame)
+        cv2.addWeighted(overlay, 0.82, frame, 0.18, 0, frame)
 
         # Accent line
         cv2.line(frame, (0, bar_height), (w, bar_height), (0, 215, 255), 2)
 
         # Title & Mode
         cv2.putText(frame, "InteriorAR Studio", (16, 30), cv2.FONT_HERSHEY_DUPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
-        cv2.putText(frame, f"|  Mod: {mode_text}", (235, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (0, 255, 200), 2, cv2.LINE_AA)
+        cv2.putText(frame, f"|  Mod: {mode_text}", (235, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (0, 255, 200), 2, cv2.LINE_AA)
 
         # FPS indicator
         fps_text = f"{int(fps)} FPS"
-        cv2.putText(frame, fps_text, (w - 105, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (0, 255, 120), 2, cv2.LINE_AA)
+        cv2.putText(frame, fps_text, (w - 105, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.60, (0, 255, 120), 2, cv2.LINE_AA)
 
     @staticmethod
     def draw_status_banner(frame, message, status_type="INFO"):
-        """Draws a prominent, elegant feedback banner at the bottom of the screen."""
+        """
+        Draws feedback banner docked at the TOP of the screen (under HUD)
+        so it is perfectly visible in fullscreen and never collides with the drawer.
+        """
         h, w = frame.shape[:2]
-        banner_h = 44
-        by = h - banner_h - 14
+        banner_h = 36
+        by = 54  # Top position right under HUD
         bx1 = 30
-        bx2 = w - 30
+        bx2 = w - 220  # Leave room on the right for PIP camera
 
         overlay = frame.copy()
         if status_type == "HOLDING":
-            bg_col = (20, 40, 45)
+            bg_col = (16, 38, 44)
             border_col = (0, 230, 255)
         elif status_type == "SUCCESS":
-            bg_col = (18, 42, 26)
+            bg_col = (14, 40, 22)
             border_col = (0, 255, 120)
+        elif status_type == "WARNING":
+            bg_col = (15, 25, 55)
+            border_col = (0, 180, 255)
         else:
-            bg_col = (22, 24, 30)
-            border_col = (85, 90, 105)
+            bg_col = (20, 22, 28)
+            border_col = (75, 80, 95)
 
         cv2.rectangle(overlay, (bx1, by), (bx2, by + banner_h), bg_col, -1)
-        cv2.addWeighted(overlay, 0.85, frame, 0.15, 0, frame)
+        cv2.addWeighted(overlay, 0.88, frame, 0.12, 0, frame)
         cv2.rectangle(frame, (bx1, by), (bx2, by + banner_h), border_col, 1, cv2.LINE_AA)
 
-        cv2.putText(frame, message, (bx1 + 18, by + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.54, (245, 245, 250), 1, cv2.LINE_AA)
+        cv2.putText(frame, message, (bx1 + 16, by + 24), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (240, 240, 245), 1, cv2.LINE_AA)
 
     @staticmethod
     def draw_pip_camera(frame, camera_feed, pos=(20, 60), size=(180, 115)):
@@ -138,7 +144,7 @@ class UIOverlay:
         total_w = len(cls.PALETTE) * (btn_size + gap) - gap
 
         start_x = max(20, min(w - total_w - 20, ix - total_w // 2))
-        start_y = max(60, iy - 160)
+        start_y = max(100, iy - 160)
 
         # Menu background banner
         pad = 12
@@ -193,3 +199,56 @@ class UIOverlay:
             buttons.append(btn_data)
 
         return buttons
+
+    @classmethod
+    def draw_two_hand_scaler(cls, frame, pt1, pt2, scale_val):
+        """
+        Draws a futuristic holographic HUD line and measurements between two hands
+        during two-hand pinch scaling.
+        """
+        if pt1 is None or pt2 is None:
+            return
+
+        x1, y1 = int(pt1[0]), int(pt1[1])
+        x2, y2 = int(pt2[0]), int(pt2[1])
+
+        # Glowing connection line
+        overlay = frame.copy()
+        cv2.line(overlay, (x1, y1), (x2, y2), (0, 240, 255), 4, lineType=cv2.LINE_AA)
+        cv2.addWeighted(overlay, 0.45, frame, 0.55, 0, frame)
+        cv2.line(frame, (x1, y1), (x2, y2), (255, 255, 255), 2, lineType=cv2.LINE_AA)
+
+        # Concentric rings on pinch points
+        for (x, y) in [(x1, y1), (x2, y2)]:
+            cv2.circle(frame, (x, y), 14, (0, 230, 255), 2, lineType=cv2.LINE_AA)
+            cv2.circle(frame, (x, y), 6, (255, 255, 255), -1, lineType=cv2.LINE_AA)
+
+        # Center measurement badge
+        mid_x = (x1 + x2) // 2
+        mid_y = (y1 + y2) // 2
+
+        pct = int((scale_val / 200.0) * 100)
+        badge_text = f"OLCUK: %{pct} ({int(scale_val)})"
+
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        font_scale = 0.44
+        thickness = 1
+        (tw, th), _ = cv2.getTextSize(badge_text, font, font_scale, thickness)
+
+        bw = tw + 20
+        bh = th + 14
+        bx1 = mid_x - bw // 2
+        by1 = mid_y - bh // 2 - 12
+        bx2 = bx1 + bw
+        by2 = by1 + bh
+
+        # Semi-transparent dark pill background
+        sub = frame.copy()
+        cv2.rectangle(sub, (bx1, by1), (bx2, by2), (20, 22, 28), -1)
+        cv2.addWeighted(sub, 0.85, frame, 0.15, 0, frame)
+        cv2.rectangle(frame, (bx1, by1), (bx2, by2), (0, 230, 255), 1, lineType=cv2.LINE_AA)
+
+        tx = bx1 + 10
+        ty = by1 + th + 6
+        cv2.putText(frame, badge_text, (tx, ty), font, font_scale, (0, 240, 255), thickness, lineType=cv2.LINE_AA)
+

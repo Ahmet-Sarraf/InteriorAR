@@ -1,7 +1,7 @@
 """
 HandTracker Module
-Handles Google MediaPipe Tasks Vision HandLandmarker (modern 2026 API)
-and 21-point skeletal landmark extraction.
+Handles Google MediaPipe Tasks Vision HandLandmarker (modern 2026 API),
+reliable pinch detection, and 21-point skeletal landmark extraction.
 """
 
 import os
@@ -31,7 +31,6 @@ class HandTracker:
 
     def __init__(self, model_path=None, max_num_hands=2, min_detection_confidence=0.6, min_tracking_confidence=0.5):
         if model_path is None:
-            # Look in assets/models/hand_landmarker.task
             curr_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             model_path = os.path.join(curr_dir, "assets", "models", "hand_landmarker.task")
 
@@ -51,19 +50,14 @@ class HandTracker:
         self.results = None
 
     def process(self, frame_bgr):
-        """
-        Processes a BGR OpenCV frame using MediaPipe Tasks Vision.
-        """
+        """Processes a BGR OpenCV frame using MediaPipe Tasks Vision."""
         frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
         self.results = self.detector.detect(mp_image)
         return self.results
 
     def get_hand_landmarks(self, frame_shape):
-        """
-        Returns list of hands, each containing 21 pixel-space (x, y, z) coordinates.
-        frame_shape: (height, width)
-        """
+        """Returns list of hands, each containing 21 pixel-space (x, y, z) coordinates."""
         h, w = frame_shape[:2]
         hands_list = []
 
@@ -96,7 +90,6 @@ class HandTracker:
 
             # Draw joints
             for i, (x, y) in enumerate(pts):
-                # Highlight fingertips (4, 8, 12, 16, 20) with larger rings
                 if i in [4, 8, 12, 16, 20]:
                     cv2.circle(frame, (x, y), 5, (0, 255, 120), -1, lineType=cv2.LINE_AA)
                     cv2.circle(frame, (x, y), 7, (255, 255, 255), 1, lineType=cv2.LINE_AA)
@@ -105,10 +98,7 @@ class HandTracker:
 
     @staticmethod
     def get_fingers_up(landmarks):
-        """
-        Determines which fingers are open/up.
-        Returns dict with booleans: {'thumb': bool, 'index': bool, 'middle': bool, 'ring': bool, 'pinky': bool}
-        """
+        """Determines which fingers are open/up."""
         if not landmarks or len(landmarks) < 21:
             return {'thumb': False, 'index': False, 'middle': False, 'ring': False, 'pinky': False}
 
@@ -128,17 +118,17 @@ class HandTracker:
     @staticmethod
     def get_pinch(landmarks, threshold_px=42):
         """
-        Checks if thumb tip (4) and index tip (8) are pinched together.
-        Returns: (is_pinching, center_x, center_y, distance)
+        Reliable and responsive pinch calculation.
+        Measures Euclidean distance between thumb tip (4) and index tip (8).
+        Threshold of 42px reliably registers pinches at standard laptop webcam distances.
         """
         if not landmarks or len(landmarks) < 21:
             return False, 0, 0, 9999
 
         thumb_tip = np.array(landmarks[4][:2])
         index_tip = np.array(landmarks[8][:2])
+        dist = float(np.linalg.norm(thumb_tip - index_tip))
 
-        dist = np.linalg.norm(thumb_tip - index_tip)
+        is_pinching = (dist < float(threshold_px))
         center = (thumb_tip + index_tip) / 2
-        is_pinching = dist < threshold_px
-
-        return is_pinching, int(center[0]), int(center[1]), float(dist)
+        return is_pinching, int(center[0]), int(center[1]), dist
