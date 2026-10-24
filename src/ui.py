@@ -1,24 +1,28 @@
 """
 UI Module
-Handles modern AR HUD, studio canvas generation, radial dwell-time progress animations,
-interactive color palette pop-ups, and top-docked status feedback banners.
+Handles modern AR HUD, 3D studio & 2D blueprint canvas generation, radial dwell-time progress animations,
+interactive color/duplicate palette pop-ups, smart alignment laser guides, and two-hand steering HUD.
 """
 
+import math
 import cv2
 import numpy as np
 
 
 class UIOverlay:
-    # Color palette options (BGR values)
+    # Color palette & action options (BGR values)
     PALETTE = [
         {"name": "Royal Blue",   "bgr": (220, 110, 40),  "rgb_hex": "#286edc"},
         {"name": "Ruby Red",     "bgr": (45, 45, 215),   "rgb_hex": "#d72d2d"},
         {"name": "Forest Green", "bgr": (50, 160, 45),   "rgb_hex": "#2da032"},
         {"name": "Warm Beige",   "bgr": (175, 215, 235), "rgb_hex": "#ebd7af"},
         {"name": "Charcoal",     "bgr": (50, 50, 50),     "rgb_hex": "#323232"},
-        {"name": "Rotate 45°",   "bgr": (200, 180, 70),  "action": "rotate"},
-        {"name": "Close",        "bgr": (80, 80, 100),   "action": "close"},
+        {"name": "Dondur 45°",   "bgr": (200, 180, 70),  "action": "rotate"},
+        {"name": "Kopyala (+)",  "bgr": (150, 210, 55),  "action": "duplicate"},
+        {"name": "Kapat",        "bgr": (80, 80, 100),   "action": "close"},
     ]
+
+    VIEW_BTN_BBOX = (30, 100, 255, 136)
 
     @staticmethod
     def create_studio_canvas(w, h):
@@ -60,6 +64,170 @@ class UIOverlay:
         cv2.drawMarker(canvas, (center_x, anchor_y), (80, 200, 230), cv2.MARKER_CROSS, 18, 1, cv2.LINE_AA)
 
         return canvas
+
+    @staticmethod
+    def create_blueprint_canvas(w, h):
+        """
+        Generates a top-down 2D architectural blueprint / floor plan CAD canvas
+        with metric grid lines, room walls perimeter, and scale markers.
+        """
+        canvas = np.zeros((h, w, 3), dtype=np.uint8)
+        canvas[:] = (36, 26, 18)  # Deep architectural blueprint navy-slate (BGR)
+
+        # Minor grid (every 25px = 15cm)
+        minor_col = (46, 35, 25)
+        for x in range(0, w, 25):
+            cv2.line(canvas, (x, 0), (x, h), minor_col, 1)
+        for y in range(0, h, 25):
+            cv2.line(canvas, (0, y), (w, y), minor_col, 1)
+
+        # Major grid (every 100px = 60cm)
+        major_col = (68, 52, 36)
+        for x in range(0, w, 100):
+            cv2.line(canvas, (x, 0), (x, h), major_col, 1)
+        for y in range(0, h, 100):
+            cv2.line(canvas, (0, y), (w, y), major_col, 1)
+
+        # Architectural room perimeter boundary (starts below top-left controls)
+        rx1, ry1, rx2, ry2 = 160, 152, w - 160, h - 55
+        cv2.rectangle(canvas, (rx1, ry1), (rx2, ry2), (130, 110, 75), 2, cv2.LINE_AA)
+        cv2.rectangle(canvas, (rx1 - 5, ry1 - 5), (rx2 + 5, ry2 + 5), (85, 70, 48), 1, cv2.LINE_AA)
+
+        # Dimension labels along top & right walls
+        room_w_m = round((rx2 - rx1) * 0.6 / 100.0, 1)
+        room_h_m = round((ry2 - ry1) * 0.6 / 100.0, 1)
+        cv2.putText(canvas, f"ODA GENISLIGI: {room_w_m}m", (w // 2 - 75, ry1 - 12),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (170, 150, 110), 1, cv2.LINE_AA)
+        cv2.putText(canvas, f"{room_h_m}m", (rx2 + 12, (ry1 + ry2) // 2),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (170, 150, 110), 1, cv2.LINE_AA)
+
+        # Center axis crosshairs
+        cx, cy = w // 2, (ry1 + ry2) // 2
+        cv2.line(canvas, (cx, ry1), (cx, ry2), (62, 50, 35), 1, cv2.LINE_AA)
+        cv2.line(canvas, (rx1, cy), (rx2, cy), (62, 50, 35), 1, cv2.LINE_AA)
+        cv2.drawMarker(canvas, (cx, cy), (0, 210, 240), cv2.MARKER_CROSS, 20, 1, cv2.LINE_AA)
+
+        return canvas
+
+    @classmethod
+    def draw_view_toggle_button(cls, frame, top_down_mode, cursor_pos=None):
+        """
+        Draws an interactive button in the top-left HUD area to switch between
+        3D Isometric Studio and 2D Top-Down Floor Plan (Kat Plani).
+        """
+        btns, hovered = cls.draw_top_toolbar(frame, top_down_mode, cursor_pos=cursor_pos)
+        return hovered is not None and hovered["id"] == "view_toggle"
+
+    @classmethod
+    def draw_top_toolbar(cls, frame, top_down_mode, cursor_pos=None, active_preset=None, can_undo=False):
+        """
+        Draws the interactive top toolbar for switching 3D/2D view, loading Room Templates
+        (1: Salon, 2: Ofis, 3: Yatak, 0: Bos), Undo (Z), Save (S), Load (L), and Snapshot (F).
+        Returns (buttons_list, hovered_button_dict_or_None).
+        """
+        y1, y2 = 98, 130
+        curr_x = 30
+        gap = 8
+
+        items_spec = [
+            {
+                "id": "view_toggle",
+                "label": "2B KAT PLANI (P)" if top_down_mode else "3B STUDIO (P)",
+                "active": top_down_mode,
+                "accent": (0, 255, 160) if top_down_mode else (0, 225, 255)
+            },
+            {"id": "preset_salon", "label": "1: SALON",   "active": (active_preset == "salon"), "accent": (255, 200, 60)},
+            {"id": "preset_ofis",  "label": "2: OFIS",    "active": (active_preset == "ofis"),  "accent": (255, 200, 60)},
+            {"id": "preset_yatak", "label": "3: YATAK",   "active": (active_preset == "yatak"), "accent": (255, 200, 60)},
+            {"id": "clear_room",   "label": "0: BOS ODA", "active": False,                      "accent": (140, 150, 255)},
+            {"id": "undo",         "label": "GERI AL (Z)","active": False,                      "accent": (0, 230, 255) if can_undo else (90, 95, 105)},
+            {"id": "save",         "label": "KAYDET (S)", "active": False,                      "accent": (80, 240, 140)},
+            {"id": "load",         "label": "YUKLE (L)",  "active": False,                      "accent": (80, 220, 255)},
+            {"id": "snapshot",     "label": "FOTO (F)",   "active": False,                      "accent": (230, 140, 255)},
+        ]
+
+        overlay = frame.copy()
+        buttons = []
+        hovered_btn = None
+
+        for spec in items_spec:
+            lbl = spec["label"]
+            (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.37, 1)
+            bw = tw + 18
+            x1, x2 = curr_x, curr_x + bw
+
+            is_hov = False
+            if cursor_pos is not None:
+                cx, cy = cursor_pos
+                is_hov = (x1 <= cx <= x2 and y1 <= cy <= y2)
+
+            if spec["active"]:
+                bg_col = (48, 95, 28) if not is_hov else (62, 125, 36)
+            elif is_hov:
+                bg_col = (45, 52, 68)
+            else:
+                bg_col = (22, 25, 32)
+
+            cv2.rectangle(overlay, (x1, y1), (x2, y2), bg_col, -1)
+
+            btn_info = {
+                "id": spec["id"],
+                "label": lbl,
+                "bbox": (x1, y1, x2, y2),
+                "accent": spec["accent"],
+                "active": spec["active"],
+                "hovered": is_hov
+            }
+            buttons.append(btn_info)
+            if is_hov:
+                hovered_btn = btn_info
+
+            curr_x = x2 + gap
+
+        cv2.addWeighted(overlay, 0.88, frame, 0.12, 0, frame)
+
+        for b in buttons:
+            x1, y1, x2, y2 = b["bbox"]
+            border_col = b["accent"] if (b["active"] or b["hovered"]) else (70, 76, 90)
+            thickness = 2 if b["hovered"] else 1
+            cv2.rectangle(frame, (x1, y1), (x2, y2), border_col, thickness, cv2.LINE_AA)
+            txt_col = (255, 255, 255) if (b["active"] or b["hovered"]) else (205, 210, 220)
+            cv2.putText(frame, b["label"], (x1 + 9, y1 + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.37, txt_col, 1, cv2.LINE_AA)
+
+        return buttons, hovered_btn
+
+    @staticmethod
+    def draw_alignment_guides(frame, guides):
+        """
+        Draws smart magnetic alignment laser lines when a dragged furniture item
+        aligns horizontally or vertically with another item or room center.
+        """
+        if not guides:
+            return
+
+        h, w = frame.shape[:2]
+        overlay = frame.copy()
+        for g in guides:
+            g_type = g["type"]
+            coord = int(g["coord"])
+            pt_from = (int(g["from"][0]), int(g["from"][1]))
+            pt_to = (int(g["to"][0]), int(g["to"][1]))
+            col = (255, 230, 0) if g.get("is_center") else (255, 100, 255)
+
+            if g_type == "vertical":
+                cv2.line(overlay, (coord, 95), (coord, h - 40), col, 1, cv2.LINE_AA)
+                cv2.line(frame, pt_from, pt_to, col, 2, cv2.LINE_AA)
+            elif g_type == "horizontal":
+                cv2.line(overlay, (120, coord), (w - 120, coord), col, 1, cv2.LINE_AA)
+                cv2.line(frame, pt_from, pt_to, col, 2, cv2.LINE_AA)
+
+            mid_x = (pt_from[0] + pt_to[0]) // 2
+            mid_y = (pt_from[1] + pt_to[1]) // 2
+            label = g.get("label", "HIZALI")
+            cv2.rectangle(frame, (mid_x - 28, mid_y - 10), (mid_x + 28, mid_y + 8), (18, 20, 28), -1)
+            cv2.putText(frame, label, (mid_x - 22, mid_y + 3), cv2.FONT_HERSHEY_SIMPLEX, 0.33, col, 1, cv2.LINE_AA)
+
+        cv2.addWeighted(overlay, 0.35, frame, 0.65, 0, frame)
 
     @staticmethod
     def draw_hud(frame, fps, mode_text, instructions=None):
@@ -170,10 +338,10 @@ class UIOverlay:
 
         cv2.putText(
             frame,
-            "MOBILYA RENK & DONDURME MENUSU",
+            "MOBILYA RENK, DONDURME & KOPYALAMA MENUSU",
             (start_x, start_y - 6),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.42,
+            0.40,
             (0, 220, 255),
             1,
             cv2.LINE_AA
@@ -190,6 +358,8 @@ class UIOverlay:
 
             if item.get("action") == "rotate":
                 cv2.putText(frame, "ROT", (bx + 8, by + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (0, 0, 0), 1, cv2.LINE_AA)
+            elif item.get("action") == "duplicate":
+                cv2.putText(frame, "+KOPYA", (bx + 2, by + 27), cv2.FONT_HERSHEY_SIMPLEX, 0.32, (0, 0, 0), 1, cv2.LINE_AA)
             elif item.get("action") == "close":
                 cv2.putText(frame, "X", (bx + 16, by + 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
 
@@ -201,10 +371,10 @@ class UIOverlay:
         return buttons
 
     @classmethod
-    def draw_two_hand_scaler(cls, frame, pt1, pt2, scale_val):
+    def draw_two_hand_scaler(cls, frame, pt1, pt2, scale_val, rot_y=None):
         """
-        Draws a futuristic holographic HUD line and measurements between two hands
-        during two-hand pinch scaling.
+        Draws a futuristic holographic HUD line, steering compass wheel, and measurements
+        between two hands during simultaneous two-hand pinch scaling & 360° rotation.
         """
         if pt1 is None or pt2 is None:
             return
@@ -212,23 +382,41 @@ class UIOverlay:
         x1, y1 = int(pt1[0]), int(pt1[1])
         x2, y2 = int(pt2[0]), int(pt2[1])
 
-        # Glowing connection line
+        mid_x = (x1 + x2) // 2
+        mid_y = (y1 + y2) // 2
+
+        # Glowing connection line & steering compass ring
         overlay = frame.copy()
         cv2.line(overlay, (x1, y1), (x2, y2), (0, 240, 255), 4, lineType=cv2.LINE_AA)
+        compass_r = 38
+        cv2.circle(overlay, (mid_x, mid_y), compass_r, (0, 215, 255), 2, lineType=cv2.LINE_AA)
         cv2.addWeighted(overlay, 0.45, frame, 0.55, 0, frame)
+
         cv2.line(frame, (x1, y1), (x2, y2), (255, 255, 255), 2, lineType=cv2.LINE_AA)
+
+        # Draw steering angle arc and tick marks on the compass wheel
+        if rot_y is not None:
+            deg = int(rot_y) % 360
+            cv2.ellipse(frame, (mid_x, mid_y), (compass_r, compass_r), 0, -90, -90 + deg, (0, 255, 160), 3, lineType=cv2.LINE_AA)
+            for tick_deg in range(0, 360, 45):
+                rad = math.radians(tick_deg)
+                tx1 = int(mid_x + math.cos(rad) * (compass_r - 5))
+                ty1 = int(mid_y + math.sin(rad) * (compass_r - 5))
+                tx2 = int(mid_x + math.cos(rad) * (compass_r + 3))
+                ty2 = int(mid_y + math.sin(rad) * (compass_r + 3))
+                cv2.line(frame, (tx1, ty1), (tx2, ty2), (180, 240, 255), 1, lineType=cv2.LINE_AA)
 
         # Concentric rings on pinch points
         for (x, y) in [(x1, y1), (x2, y2)]:
             cv2.circle(frame, (x, y), 14, (0, 230, 255), 2, lineType=cv2.LINE_AA)
             cv2.circle(frame, (x, y), 6, (255, 255, 255), -1, lineType=cv2.LINE_AA)
 
-        # Center measurement badge
-        mid_x = (x1 + x2) // 2
-        mid_y = (y1 + y2) // 2
-
+        # Center measurement badge (Scale + Rotation Angle)
         pct = int((scale_val / 200.0) * 100)
-        badge_text = f"OLCUK: %{pct} ({int(scale_val)})"
+        if rot_y is not None:
+            badge_text = f"OLCEK: %{pct}  |  ACI: {int(rot_y) % 360} deg"
+        else:
+            badge_text = f"OLCEK: %{pct} ({int(scale_val)})"
 
         font = cv2.FONT_HERSHEY_SIMPLEX
         font_scale = 0.44
@@ -238,17 +426,16 @@ class UIOverlay:
         bw = tw + 20
         bh = th + 14
         bx1 = mid_x - bw // 2
-        by1 = mid_y - bh // 2 - 12
+        by1 = mid_y - compass_r - bh - 10
         bx2 = bx1 + bw
         by2 = by1 + bh
 
         # Semi-transparent dark pill background
         sub = frame.copy()
         cv2.rectangle(sub, (bx1, by1), (bx2, by2), (20, 22, 28), -1)
-        cv2.addWeighted(sub, 0.85, frame, 0.15, 0, frame)
+        cv2.addWeighted(sub, 0.88, frame, 0.12, 0, frame)
         cv2.rectangle(frame, (bx1, by1), (bx2, by2), (0, 230, 255), 1, lineType=cv2.LINE_AA)
 
         tx = bx1 + 10
         ty = by1 + th + 6
-        cv2.putText(frame, badge_text, (tx, ty), font, font_scale, (0, 240, 255), thickness, lineType=cv2.LINE_AA)
-
+        cv2.putText(frame, badge_text, (tx, ty), font, font_scale, (0, 245, 255), thickness, lineType=cv2.LINE_AA)

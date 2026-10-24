@@ -1,0 +1,92 @@
+{
+  "saved_at": "2026-10-21 10:30:46",
+  "item_count": 6,
+  "items": [
+    {
+      "name": "Modern Hali",
+      "obj_file": "rugRectangle.obj",
+      "pos": [
+        630.0,
+        475.0
+      ],
+      "scale": 390.0,
+      "rotation_y": 215.0,
+      "custom_color": [
+        175,
+        215,
+        235
+      ]
+    },
+    {
+      "name": "Tasarim Kanepe",
+      "obj_file": "loungeDesignSofa.obj",
+      "pos": [
+        540.0,
+        385.0
+      ],
+      "scale": 285.0,
+      "rotation_y": 215.0,
+      "custom_color": [
+        220,
+        110,
+        40
+      ]
+    },
+    {
+      "name": "Cam Sehpa",
+      "obj_file": "tableCoffeeGlass.obj",
+      "pos": [
+        640.0,
+        480.0
+      ],
+      "scale": 215.0,
+      "rotation_y": 215.0,
+      "custom_color": null
+    },
+    {
+      "name": "Modern Berjer",
+      "obj_file": "chairModernCushion.obj",
+      "pos": [
+        835.0,
+        445.0
+      ],
+      "scale": 215.0,
+      "rotation_y": 130.0,
+      "custom_color": [
+        45,
+        45,
+        215
+      ]
+    },
+    {
+      "name": "Ayakli Lamba",
+      "obj_file": "lampRoundFloor.obj",
+      "pos": [
+        370.0,
+        355.0
+      ],
+      "scale": 265.0,
+      "rotation_y": 215.0,
+      "custom_color": [
+        175,
+        215,
+        235
+      ]
+    },
+    {
+      "name": "Saksi Bitkisi",
+      "obj_file": "pottedPlant.obj",
+      "pos": [
+        915.0,
+        365.0
+      ],
+      "scale": 185.0,
+      "rotation_y": 215.0,
+      "custom_color": [
+        50,
+        160,
+        45
+      ]
+    }
+  ]
+}

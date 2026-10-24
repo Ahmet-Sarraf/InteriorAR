@@ -49,17 +49,25 @@ InteriorAR/
 
 * **Hava Faresi (El Hareketleri):**
   * `İşaret Parmağı`: Ekranda fare imlecini hareket ettirir
-  * `1. Çimdik`: Mobilyayı tutar (el serbestçe taşınabilir)
+  * `Üst Araç Çubuğu`: İmleçle `0.85 sn` bekleyerek veya çimdikleyerek **3B/2B Plan**, **Hazır Oda Şablonları (`1: Salon`, `2: Ofis`, `3: Yatak`, `0: Boş Oda`)**, **Geri Al (`Z`)**, **Kaydet (`S`)**, **Yükle (`L`)** ve **Fotoğraf (`F`)** butonlarını tetikler
+  * `1. Çimdik`: Mobilyayı tutar (el serbestçe taşınabilir, diğer eşyalarla akıllı hizalanır)
   * `2. Çimdik`: Mobilyayı yerine bırakır ve sabitler
-  * `1.8 sn Üzerinde Bekle`: Renk & Döndürme Menüsünü açar (imleç etrafında çember döner)
-  * `0.8 sn Butonda Bekle`: Rengi seçer veya 45° döndürür
-  * `İki El Çimdik`: İki el arasındaki mesafeyle mobilyayı büyütür / küçültür
+  * `İki El Çimdik + Çevir`: İki el arasındaki mesafeyle mobilyayı **ölçeklendirir**, direksiyon gibi çevirerek **360° döndürür**
+  * `1.8 sn Üzerinde Bekle`: Renk, Döndürme ve **+Kopyala** Menüsünü açar
+  * `0.8 sn Butonda Bekle`: Rengi seçer, 45° döndürür veya eşyayı çoğaltır (`+KOPYA`)
 * **Klavye Kısayolları:**
-  * `TAB`: Sonraki mobilyaya geç (Berjer ➔ Lambader ➔ Masa ➔ Tasarım Kanepe ➔ Sehpa ➔ Saksı Bitkisi)
+  * `1` / `2` / `3`: Hazır Oda Şablonu yükle (`1: Modern Salon`, `2: Çalışma Odası`, `3: Yatak Odası`)
+  * `0`: Boş Oda (Sahnedeki tüm eşyaları temizler)
+  * `P`: **3B İzometrik Stüdyo <-> 2B Kuşbakışı Kat Planı** görünümü arasında yumuşak geçiş yap
+  * `Z`: Son işlemi **Geri Al (Undo)**
+  * `S` / `L`: Tasarımı `designs/kayitli_oda.json` dosyasına **Kaydet (`S`)** / **Yükle (`L`)**
+  * `F`: Arayüzsüz **Temiz Fotoğraf Çıktısı (Snapshot)** al (`snapshots/` klasörüne kaydeder)
+  * `K`: Seçili veya tutulan mobilyayı **kopyala / çoğalt**
+  * `D`: Mobilya çekmecesini aç / kapat
   * `B`: Stüdyo Tuvali ile Canlı Kamera arasında geçiş yap
   * `V`: Sağ üstteki küçük kamera monitörünü aç / kapat
   * `R`: 45° manuel döndür
   * `+` / `-`: Büyüt / Küçült
   * `C`: Renkleri sırayla değiştir
-  * `M`: Renk menüsünü aç / kapat
+  * `SPACE`: Tutulan mobilyayı bırak / sabitle
   * `Q` veya `ESC`: Çıkış
