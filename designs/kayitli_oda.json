@@ -1,15 +1,20 @@
 {
-  "saved_at": "2026-10-21 10:30:46",
+  "saved_at": "2026-10-24 17:00:00",
   "item_count": 6,
+  "room": {
+    "floor_id": "oak",
+    "wall_id": "ivory",
+    "size_id": "standart"
+  },
   "items": [
     {
       "name": "Modern Hali",
       "obj_file": "rugRectangle.obj",
       "pos": [
-        630.0,
-        475.0
+        640.0,
+        485.0
       ],
-      "scale": 390.0,
+      "scale": 210.0,
       "rotation_y": 215.0,
       "custom_color": [
         175,
@@ -21,10 +26,10 @@
       "name": "Tasarim Kanepe",
       "obj_file": "loungeDesignSofa.obj",
       "pos": [
-        540.0,
-        385.0
+        530.0,
+        400.0
       ],
-      "scale": 285.0,
+      "scale": 155.0,
       "rotation_y": 215.0,
       "custom_color": [
         220,
@@ -37,9 +42,9 @@
       "obj_file": "tableCoffeeGlass.obj",
       "pos": [
         640.0,
-        480.0
+        485.0
       ],
-      "scale": 215.0,
+      "scale": 120.0,
       "rotation_y": 215.0,
       "custom_color": null
     },
@@ -47,10 +52,10 @@
       "name": "Modern Berjer",
       "obj_file": "chairModernCushion.obj",
       "pos": [
-        835.0,
-        445.0
+        790.0,
+        465.0
       ],
-      "scale": 215.0,
+      "scale": 125.0,
       "rotation_y": 130.0,
       "custom_color": [
         45,
@@ -62,10 +67,10 @@
       "name": "Ayakli Lamba",
       "obj_file": "lampRoundFloor.obj",
       "pos": [
-        370.0,
-        355.0
+        380.0,
+        395.0
       ],
-      "scale": 265.0,
+      "scale": 145.0,
       "rotation_y": 215.0,
       "custom_color": [
         175,
@@ -77,10 +82,10 @@
       "name": "Saksi Bitkisi",
       "obj_file": "pottedPlant.obj",
       "pos": [
-        915.0,
-        365.0
+        890.0,
+        410.0
       ],
-      "scale": 185.0,
+      "scale": 105.0,
       "rotation_y": 215.0,
       "custom_color": [
         50,

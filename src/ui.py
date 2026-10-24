@@ -17,7 +17,7 @@ class UIOverlay:
         {"name": "Forest Green", "bgr": (50, 160, 45),   "rgb_hex": "#2da032"},
         {"name": "Warm Beige",   "bgr": (175, 215, 235), "rgb_hex": "#ebd7af"},
         {"name": "Charcoal",     "bgr": (50, 50, 50),     "rgb_hex": "#323232"},
-        {"name": "Dondur 45°",   "bgr": (200, 180, 70),  "action": "rotate"},
+        {"name": "Dondur 45 deg", "bgr": (200, 180, 70),  "action": "rotate"},
         {"name": "Kopyala (+)",  "bgr": (150, 210, 55),  "action": "duplicate"},
         {"name": "Kapat",        "bgr": (80, 80, 100),   "action": "close"},
     ]
@@ -119,15 +119,15 @@ class UIOverlay:
         return hovered is not None and hovered["id"] == "view_toggle"
 
     @classmethod
-    def draw_top_toolbar(cls, frame, top_down_mode, cursor_pos=None, active_preset=None, can_undo=False):
+    def draw_top_toolbar(cls, frame, top_down_mode, cursor_pos=None, active_preset=None, can_undo=False, room=None):
         """
-        Draws the interactive top toolbar for switching 3D/2D view, loading Room Templates
-        (1: Salon, 2: Ofis, 3: Yatak, 0: Bos), Undo (Z), Save (S), Load (L), and Snapshot (F).
+        Draws the interactive top toolbar for switching 3D/2D view, Virtual Room Builder
+        (Zemin, Duvar, Boyut), loading Room Templates, Undo (Z), Save (S), Load (L), and Snapshot (F).
         Returns (buttons_list, hovered_button_dict_or_None).
         """
         y1, y2 = 98, 130
-        curr_x = 30
-        gap = 8
+        curr_x = 24
+        gap = 6
 
         items_spec = [
             {
@@ -136,11 +136,14 @@ class UIOverlay:
                 "active": top_down_mode,
                 "accent": (0, 255, 160) if top_down_mode else (0, 225, 255)
             },
+            {"id": "room_floor",   "label": "ZEMIN (O)",  "active": False, "accent": (230, 185, 90)},
+            {"id": "room_wall",    "label": "DUVAR (U)",  "active": False, "accent": (140, 215, 180)},
+            {"id": "room_size",    "label": "BOYUT (B)",  "active": False, "accent": (160, 190, 255)},
             {"id": "preset_salon", "label": "1: SALON",   "active": (active_preset == "salon"), "accent": (255, 200, 60)},
             {"id": "preset_ofis",  "label": "2: OFIS",    "active": (active_preset == "ofis"),  "accent": (255, 200, 60)},
             {"id": "preset_yatak", "label": "3: YATAK",   "active": (active_preset == "yatak"), "accent": (255, 200, 60)},
-            {"id": "clear_room",   "label": "0: BOS ODA", "active": False,                      "accent": (140, 150, 255)},
-            {"id": "undo",         "label": "GERI AL (Z)","active": False,                      "accent": (0, 230, 255) if can_undo else (90, 95, 105)},
+            {"id": "clear_room",   "label": "0: BOS",     "active": False,                      "accent": (140, 150, 255)},
+            {"id": "undo",         "label": "GERI (Z)",   "active": False,                      "accent": (0, 230, 255) if can_undo else (90, 95, 105)},
             {"id": "save",         "label": "KAYDET (S)", "active": False,                      "accent": (80, 240, 140)},
             {"id": "load",         "label": "YUKLE (L)",  "active": False,                      "accent": (80, 220, 255)},
             {"id": "snapshot",     "label": "FOTO (F)",   "active": False,                      "accent": (230, 140, 255)},
@@ -412,7 +415,7 @@ class UIOverlay:
             cv2.circle(frame, (x, y), 6, (255, 255, 255), -1, lineType=cv2.LINE_AA)
 
         # Center measurement badge (Scale + Rotation Angle)
-        pct = int((scale_val / 200.0) * 100)
+        pct = int((scale_val / 135.0) * 100)
         if rot_y is not None:
             badge_text = f"OLCEK: %{pct}  |  ACI: {int(rot_y) % 360} deg"
         else:

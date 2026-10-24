@@ -23,6 +23,7 @@ from src.cursor import AirCursor
 from src.drawer import FurnitureDrawer
 from src.trash import TrashCan
 from src.templates import RoomTemplates, SceneHistory
+from src.room import VirtualRoom
 
 
 def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down_mode=False):
@@ -109,25 +110,27 @@ def main():
     print("=" * 76)
     print("Kontroller (Hava Faresi & Jestler):")
     print("  - Isaret Parmagi        : Mouse Imlecini yumusakca hareket ettirir")
-    print("  - Ust Arac Cubugu       : 3B/2B Plan, Hazir Oda Sablonlari (1-2-3), Kaydet/Yukle")
+    print("  - Ust Arac Cubugu       : Zemin (O), Duvar (U), Boyut (B), 3B/2B Plan, Sablonlar, Kaydet/Yukle")
     print("  - Duz El Yukari         : Mobilya Cekmecesini acar (D tusu da acar)")
     print("  - Cekmecede 2.0 sn Dur  : Mobilyayi sahneye alir (Kazara alma engellendi)")
-    print("  - Iki El Cimdik + Cevir : Mobilyayi hem OLCEKLENDIRIR hem 360° DONDURUR!")
+    print("  - Iki El Cimdik + Cevir : Mobilyayi hem OLCEKLENDIRIR hem 360 DONDURUR!")
     print("  - Sahneye 2. Cimdik     : Mobilyayi odaya BIRAKIR / SABITLER")
     print("  - Cop Kutusuna Birakma  : Mobilyayi cop kutusuna goturup birakinca siler")
     print("  - 1.8 sn Uzerinde Bekle : Renk, Dondurme ve Kopyalama Menusunu acar")
     print("Klavye Kisayollari:")
+    print("  - O                     : Sanal Zemin Malzemesi (Acik Mese, Koyu Ceviz, Mermer, Beton, Izgara)")
+    print("  - U                     : Sanal Duvar Rengi (Fildisi, Adacayi Yesili, Iskandinav Gri, Gece Mavisi)")
+    print("  - B                     : Sanal Oda Boyutu (Standart Salon, Genis Mekan, Kompakt Oda)")
+    print("  - P                     : 3B Studio <-> 2B Kusbakisi Kat Plani Gecisi")
     print("  - 1 / 2 / 3             : Hazir Sablon Yukle (1: Salon, 2: Ofis, 3: Yatak Odasi)")
     print("  - 0                     : Bos Oda (Sahneyi Temizle)")
-    print("  - P                     : 3B Studio <-> 2B Kusbakisi Kat Plani Gecisi")
     print("  - Z                     : Geri Al (Undo)")
     print("  - S / L                 : Tasarimi Kaydet (S) / Kayitli Odayi Yukle (L)")
     print("  - F                     : Temiz Render Fotograf Ciktisi Al (snapshots/)")
     print("  - K                     : Secili/Tutulan Mobilyayi Kopyala (Cogalt)")
     print("  - D                     : Mobilya Cekmecesini Ac / Kapat")
-    print("  - B                     : Studio Tuvali / Canli Kamera Gecisi")
     print("  - V                     : Kose Kamera Onizlemesini Ac / Kapat")
-    print("  - R / + / - / C         : 45° Dondur / Buyut / Kucult / Renk Degistir")
+    print("  - R / + / - / C         : 45 Dondur / Buyut / Kucult / Renk Degistir")
     print("  - Q / ESC               : Cikis")
     print("=" * 76)
 
@@ -150,7 +153,7 @@ def main():
 
     # Start with a default Modern Armchair (or press 1/2/3 for full room templates)
     scene_items = [
-        FurnitureItem("Modern Berjer", os.path.join(models_dir, "chairModernCushion.obj"), initial_pos=(640, 420), initial_scale=260.0)
+        FurnitureItem("Modern Berjer", os.path.join(models_dir, "chairModernCushion.obj"), initial_pos=(640, 440), initial_scale=135.0)
     ]
     active_menu_item = scene_items[0]
     active_preset = None
@@ -185,11 +188,11 @@ def main():
     toolbar_buttons = []
     hovered_toolbar_btn = None
 
-    show_studio_canvas = True  # Clean studio background by default
+    room = VirtualRoom()
     top_down_mode = False      # False = 3D Isometric Studio, True = 2D Top-Down Floor Plan
     show_pip_camera = True     # Small corner preview
 
-    status_message = "Hos Geldiniz! Ust bardan 1:SALON, 2:OFIS, 3:YATAK sablonlarini veya 2B Kat Planini secebilirsiniz."
+    status_message = "Hos Geldiniz! ZEMIN (O), DUVAR (U) ve BOYUT (B) ile sanal mekaninizi ozellestirebilirsiniz."
     status_type = "INFO"
     status_timer = time.time()
 
@@ -204,10 +207,6 @@ def main():
     scaling_cooldown_until = 0.0
     scaling_line_pts = None
 
-    # Pre-generate base studio & blueprint canvases for maximum performance
-    studio_base = UIOverlay.create_studio_canvas(1280, 720)
-    blueprint_base = UIOverlay.create_blueprint_canvas(1280, 720)
-
     def trigger_toolbar_action(action_id, current_bg_canvas):
         nonlocal scene_items, held_item, active_menu_item, menu_open, top_down_mode
         nonlocal active_preset, status_message, status_type, status_timer, grabbed_via_pinch
@@ -219,9 +218,30 @@ def main():
             status_type = "INFO"
             status_timer = time.time()
 
+        elif action_id == "room_floor":
+            history.push_undo(scene_items, room=room)
+            fl = room.cycle_floor()
+            status_message = f"ZEMIN DEGISTI: {fl['name']}"
+            status_type = "SUCCESS"
+            status_timer = time.time()
+
+        elif action_id == "room_wall":
+            history.push_undo(scene_items, room=room)
+            wl = room.cycle_wall()
+            status_message = f"DUVAR DEGISTI: {wl['name']}"
+            status_type = "SUCCESS"
+            status_timer = time.time()
+
+        elif action_id == "room_size":
+            history.push_undo(scene_items, room=room)
+            sz = room.cycle_size()
+            status_message = f"ODA BOYUTU: {sz['name']}"
+            status_type = "SUCCESS"
+            status_timer = time.time()
+
         elif action_id in ("preset_salon", "preset_ofis", "preset_yatak"):
             preset_key = action_id.replace("preset_", "")
-            history.push_undo(scene_items)
+            history.push_undo(scene_items, room=room)
             new_items, title = RoomTemplates.load_preset(preset_key, models_dir, top_down_mode=top_down_mode)
             if new_items:
                 scene_items = new_items
@@ -236,7 +256,7 @@ def main():
 
         elif action_id == "clear_room":
             if scene_items:
-                history.push_undo(scene_items)
+                history.push_undo(scene_items, room=room)
                 scene_items = []
                 held_item = None
                 grabbed_via_pinch = False
@@ -248,7 +268,7 @@ def main():
                 status_timer = time.time()
 
         elif action_id == "undo":
-            restored = history.pop_undo(models_dir, top_down_mode=top_down_mode)
+            restored = history.pop_undo(models_dir, top_down_mode=top_down_mode, room=room)
             if restored is not None:
                 scene_items = restored
                 held_item = None
@@ -264,16 +284,16 @@ def main():
                 status_timer = time.time()
 
         elif action_id == "save":
-            save_path = history.save_to_disk(scene_items)
+            save_path = history.save_to_disk(scene_items, room=room)
             rel_path = os.path.relpath(save_path, base_dir)
             status_message = f"KAYDEDILDI: Oda tasarimi '{rel_path}' dosyasina kaydedildi ({len(scene_items)} esya)."
             status_type = "SUCCESS"
             status_timer = time.time()
 
         elif action_id == "load":
-            loaded = history.load_from_disk(models_dir, top_down_mode=top_down_mode)
+            loaded = history.load_from_disk(models_dir, top_down_mode=top_down_mode, room=room)
             if loaded is not None:
-                history.push_undo(scene_items)
+                history.push_undo(scene_items, room=room)
                 scene_items = loaded
                 held_item = None
                 grabbed_via_pinch = False
@@ -302,6 +322,8 @@ def main():
 
         # Mirror horizontally for natural interaction
         raw_frame = cv2.flip(raw_frame, 1)
+        if raw_frame.shape[1] != 1280 or raw_frame.shape[0] != 720:
+            raw_frame = cv2.resize(raw_frame, (1280, 720), interpolation=cv2.INTER_LINEAR)
         h, w = raw_frame.shape[:2]
 
         # Calculate FPS
@@ -311,13 +333,9 @@ def main():
         if dt > 0:
             fps = 0.9 * fps + 0.1 * (1.0 / dt)
 
-        # Decide background: 3D Studio Canvas, 2D Blueprint Canvas, or Live Camera
-        if show_studio_canvas:
-            base_bg = blueprint_base if top_down_mode else studio_base
-            display_frame = base_bg.copy()
-        else:
-            base_bg = raw_frame
-            display_frame = raw_frame.copy()
+        # Decide background: Virtual Room 3D Isometric Studio or 2D CAD Blueprint
+        base_bg = room.get_blueprint_canvas(w, h) if top_down_mode else room.get_studio_canvas(w, h)
+        display_frame = base_bg.copy()
 
         # Process hands in background
         tracker.process(raw_frame)
@@ -457,6 +475,9 @@ def main():
                         deleted_name = held_item.name
                         if held_item in scene_items:
                             scene_items.remove(held_item)
+                        if active_menu_item == held_item:
+                            active_menu_item = None
+                            menu_open = False
                         status_message = f"SILINDI: {deleted_name} cop kutusuna atildi."
                         status_type = "SUCCESS"
                         status_timer = time.time()
@@ -472,8 +493,8 @@ def main():
                     grabbed_via_pinch = False
 
             # 1. Check Drawer Open/Close Gesture (Flat Hand swipe up/down)
-            # Only trigger when strictly 1 hand is present (prevents false gestures during two-hand scaling)
-            if len(hands) == 1:
+            # Only trigger when strictly 1 hand is present and user is NOT holding an item
+            if len(hands) == 1 and held_item is None:
                 drawer.update_gesture(primary_hand, fingers)
 
             # 2. Update Drawer Horizontal Scroll (if cursor near edges)
@@ -545,6 +566,9 @@ def main():
                         deleted_name = held_item.name
                         if held_item in scene_items:
                             scene_items.remove(held_item)
+                        if active_menu_item == held_item:
+                            active_menu_item = None
+                            menu_open = False
                         status_message = f"SILINDI: {deleted_name} cop kutusuna atildi."
                         status_type = "SUCCESS"
                         status_timer = time.time()
@@ -610,7 +634,7 @@ def main():
 
             # 6. HOVER & DWELL-TIME MENU INTERACTION (when not holding an item, drawer closed, not on toolbar)
             elif not is_pinching and not drawer.is_open and hovered_toolbar_btn is None:
-                if menu_open and active_menu_item:
+                if menu_open and active_menu_item and active_menu_item in scene_items:
                     current_mode = f"AYAR MENUSU ({active_menu_item.name})"
                     hovered_btn = None
                     for btn in active_menu_buttons:
@@ -678,7 +702,7 @@ def main():
                         if triggered:
                             menu_open = True
                             active_menu_item = hovered_scene_item
-                            status_message = f"Ayar Menusu: {hovered_scene_item.name} (Renk, 45° Dondur, +Kopyala)"
+                            status_message = f"Ayar Menusu: {hovered_scene_item.name} (Renk, 45 deg Dondur, +Kopyala)"
                             status_type = "INFO"
                             status_timer = time.time()
                             item_dwell_timer.reset()
@@ -704,7 +728,7 @@ def main():
 
         # Reset temporary success/warning messages after 3.5 seconds
         if status_type in ["SUCCESS", "WARNING"] and time.time() - status_timer > 3.5:
-            status_message = "Sablonlar: [1] Salon [2] Ofis [3] Yatak | [P] 2B Kat Plani | [S] Kaydet [L] Yukle [Z] Geri Al"
+            status_message = "Mekan: [O] Zemin [U] Duvar [B] Boyut | [P] 2B Plan | [1-3] Sablon | [S] Kaydet [L] Yukle [Z] Geri"
             status_type = "INFO"
 
         # -------------------------------------------------------------
@@ -747,7 +771,8 @@ def main():
             top_down_mode,
             cursor_pos=cursor_pos,
             active_preset=active_preset,
-            can_undo=(len(history.undo_stack) > 0)
+            can_undo=(len(history.undo_stack) > 0),
+            room=room
         )
 
         # 7. Render PIP Camera Monitor in Corner (if enabled)
@@ -779,6 +804,12 @@ def main():
             trigger_toolbar_action("clear_room", base_bg)
         elif key == ord('p') or key == ord('P'):
             trigger_toolbar_action("view_toggle", base_bg)
+        elif key == ord('o') or key == ord('O'):
+            trigger_toolbar_action("room_floor", base_bg)
+        elif key == ord('u') or key == ord('U'):
+            trigger_toolbar_action("room_wall", base_bg)
+        elif key == ord('b') or key == ord('B'):
+            trigger_toolbar_action("room_size", base_bg)
         elif key == ord('z') or key == ord('Z'):
             trigger_toolbar_action("undo", base_bg)
         elif key == ord('s') or key == ord('S'):
@@ -790,7 +821,7 @@ def main():
         elif key == ord('k') or key == ord('K'):
             target_it = held_item if held_item else active_menu_item
             if target_it and target_it in scene_items:
-                history.push_undo(scene_items)
+                history.push_undo(scene_items, room=room)
                 cloned = target_it.clone(offset=(45, 25))
                 if cursor_pos is not None:
                     cloned.pos[0] = float(cursor_pos[0])
@@ -808,12 +839,6 @@ def main():
                 status_timer = time.time()
         elif key == ord('d') or key == ord('D'):
             drawer.toggle()
-        elif key == ord('b') or key == ord('B'):
-            show_studio_canvas = not show_studio_canvas
-            mode_name = "Studio Tuvali" if show_studio_canvas else "Canli Kamera"
-            status_message = f"Arka Plan Degistirildi: {mode_name}"
-            status_type = "INFO"
-            status_timer = time.time()
         elif key == ord('v') or key == ord('V'):
             show_pip_camera = not show_pip_camera
         elif key == ord('r') or key == ord('R'):
@@ -847,6 +872,9 @@ def main():
                     deleted_name = held_item.name
                     if held_item in scene_items:
                         scene_items.remove(held_item)
+                    if active_menu_item == held_item:
+                        active_menu_item = None
+                        menu_open = False
                     status_message = f"SILINDI: {deleted_name} cop kutusuna atildi."
                     status_type = "SUCCESS"
                     status_timer = time.time()
@@ -859,10 +887,15 @@ def main():
                 grabbed_via_pinch = False
         elif key == 8 or key == 127:  # Backspace or Delete
             if held_item and held_item in scene_items:
+                history.push_undo(scene_items)
+                deleted_name = held_item.name
                 scene_items.remove(held_item)
+                if active_menu_item == held_item:
+                    active_menu_item = None
+                    menu_open = False
                 held_item = None
                 grabbed_via_pinch = False
-                status_message = "Mobilya silindi."
+                status_message = f"SILINDI: {deleted_name} sahneden silindi (Z ile geri alabilirsiniz)."
                 status_type = "SUCCESS"
                 status_timer = time.time()
 

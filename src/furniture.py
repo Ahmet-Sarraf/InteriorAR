@@ -153,7 +153,7 @@ class FurnitureItem:
         self.is_grabbed = False
         self.bounding_box = (0, 0, 0, 0)                   # (x1, y1, x2, y2)
         base_fname = os.path.basename(obj_path).lower()
-        self.is_floor_item = ('rug' in base_fname or 'floor' in base_fname)
+        self.is_floor_item = ('rug' in base_fname or (base_fname.startswith('floor') and 'lamp' not in base_fname))
 
     def to_dict(self):
         """Serializes furniture item state to a JSON-compatible dictionary."""
@@ -203,7 +203,7 @@ class FurnitureItem:
     def update_transform(self, delta_x=0, delta_y=0, delta_scale=0, delta_rot=0):
         self.pos[0] += delta_x
         self.pos[1] += delta_y
-        self.scale = max(80.0, min(500.0, self.scale + delta_scale))
+        self.scale = max(45.0, min(350.0, self.scale + delta_scale))
         self.rotation_y = (self.rotation_y + delta_rot) % 360.0
 
     def render(self, frame, draw_wireframe=False, top_down_mode=False):
@@ -259,25 +259,7 @@ class FurnitureItem:
 
         is_plan_view = (self.rotation_x > 55.0)
 
-        # 1. Render grounding shadow (skip for flat floor rugs)
-        if x2 > x1 and y2 > y1 and not self.is_floor_item:
-            if not is_plan_view:
-                # 3D Isometric soft contact floor shadow beneath furniture legs
-                shadow_cx = int(self.pos[0])
-                shadow_cy = y2 - 4
-                sw = max(12, int((x2 - x1) * 0.42))
-                sh = max(5, int(sw * 0.28))
-                overlay_s = frame.copy()
-                cv2.ellipse(overlay_s, (shadow_cx, shadow_cy), (sw, sh), 0, 0, 360, (10, 12, 16), -1, lineType=cv2.LINE_AA)
-                cv2.addWeighted(overlay_s, 0.42, frame, 0.58, 0, frame)
-            else:
-                # Top-Down 2D Floor Plan subtle drop shadow around footprint
-                pad_s = 4
-                overlay_s = frame.copy()
-                cv2.rectangle(overlay_s, (x1 + pad_s, y1 + pad_s), (x2 + pad_s, y2 + pad_s), (10, 14, 20), -1)
-                cv2.addWeighted(overlay_s, 0.35, frame, 0.65, 0, frame)
-
-        # 2. Vectorized Back-Face Culling & Painter's Algorithm Depth Sorting
+        # 1. Vectorized Back-Face Culling & Painter's Algorithm Depth Sorting
         rot_normals_room = self.model.face_normals @ Ry.T
         rot_normals_cam = rot_normals_room @ Rx.T
 

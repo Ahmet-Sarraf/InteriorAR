@@ -104,23 +104,25 @@ def determine_category(raw_name):
 
 
 def determine_scale(raw_name):
-    """Assigns appropriate default 3D scale based on asset category."""
+    """Assigns realistic proportional 3D scale based on asset category."""
     lower = raw_name.lower()
     if 'bed' in lower:
-        return 225.0
-    elif any(k in lower for k in ['sofa', 'lounge']):
-        return 245.0
+        return 165.0
+    elif any(k in lower for k in ['sofa', 'lounge', 'couch']):
+        return 155.0
     elif 'table' in lower or 'desk' in lower:
-        return 250.0
-    elif 'chair' in lower:
-        return 260.0
-    elif 'floor' in lower and 'lamp' in lower:
-        return 290.0
-    elif any(k in lower for k in ['plant', 'pillow', 'radio', 'toaster', 'laptop']):
-        return 280.0
-    elif 'television' in lower or 'bookcase' in lower:
-        return 255.0
-    return 250.0
+        return 135.0
+    elif 'chair' in lower or 'stool' in lower or 'bench' in lower:
+        return 125.0
+    elif 'lamp' in lower:
+        return 145.0
+    elif any(k in lower for k in ['plant', 'pillow', 'radio', 'toaster', 'laptop', 'sink', 'toilet']):
+        return 100.0
+    elif 'television' in lower or 'bookcase' in lower or 'cabinet' in lower or 'wardrobe' in lower:
+        return 145.0
+    elif 'rug' in lower:
+        return 210.0
+    return 135.0
 
 
 class AssetCatalog:

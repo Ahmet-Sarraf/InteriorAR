@@ -8,8 +8,11 @@ Bu proje, iç mimarların ve tasarımcıların boş mekanlarda herhangi bir fizi
 
 ## 🚀 Yeni Özellikler: Air Mouse (Hava Faresi) Sistemi
 
-1. **Temiz Studio Tuvali (CAD / 3D Grid Arka Planı):**
-   * Kamera görüntüsü yerine şık bir mimari stüdyo tuvali ve perspektif zemin ızgarası açılır. *(İstenirse `B` tuşuyla canlı kamera görüntüsüne geçilebilir).*
+1. **Mimari Sanal Mekan Editörü (Virtual Room Builder):**
+   * **Gerçekçi Zemin Malzemeleri (`O`):** Açık Meşe Parke, Koyu Ceviz Parke, İtalyan Mermeri, Modern Mimari Beton ve Minimal CAD Izgara seçenekleri.
+   * **3B İzometrik Duvarlar & Renkler (`U`):** Sıcak Fildişi, Adaçayı Yeşili, İskandinav Gri ve Derin Gece Mavisi boya seçenekleri, köşe birleşimleri ve süpürgelik detayları.
+   * **Oda Boyutları (`B`):** Standart Salon (5.5m x 4.2m), Geniş Mekan (7.0m x 5.0m) ve Kompakt Oda (4.0m x 3.2m).
+   * **2B CAD Kat Planı & Mimari Açıklıklar:** Üst duvar pencereleri (1.4m), mimari açılış yaylı giriş kapısı (90cm), metrik duvar ölçüleri ve alan hesabı ($m^2$).
    * Sağ üst köşede elinizi görebilmeniz için küçük bir canlı kamera monitörü (PIP) yer alır *(İstenirse `V` tuşuyla gizlenebilir)*.
 2. **Dinamik Şekil Değiştiren Mouse İmleci (Air Cursor):**
    * **Serbest Gezinme:** Beyaz-camgöbeği şık fare ok imleci işaret parmağınızı yumuşakça (titremeleri filtreleyerek) takip eder.
@@ -33,11 +36,13 @@ InteriorAR/
 │   ├── models/            # 140+ adet 3D .obj ve .mtl dosyaları (Koltuk, Lamba, Masa, Bitki vb.)
 │   └── 2d/                # 560 adet 2D izometrik önizleme ve görsel varlıklar
 ├── src/
+│   ├── room.py            # Sanal oda editörü: Zemin malzemeleri, 3B duvarlar ve 2B CAD planı
 │   ├── cursor.py          # Titreme filtreli Air Mouse ve dinamik şekil değiştiren imleç
 │   ├── hand_tracker.py    # MediaPipe Tasks Vision (Apple Silicon Metal hızlandırmalı) el takibi
 │   ├── gesture.py         # Dwell-time (bekleme süresi) ve çimdikleme matematiği
 │   ├── furniture.py       # 3D OBJ model yükleyici, perspektif projeksiyon ve aydınlatma
-│   └── ui.py              # Studio tuvali, cam HUD, radyal yükleme barı ve renk paleti
+│   ├── templates.py       # Hazır oda şablonları, geri alma (undo) ve JSON kayıt sistemi
+│   └── ui.py              # Cam HUD, üst araç çubuğu, radyal yükleme barı ve renk paleti
 ├── main.py                # Ana Hava Faresi ve AR uygulama döngüsü
 ├── run.sh                 # Tek tıkla başlatma betiği
 └── requirements.txt       # Gerekli kütüphaneler
@@ -56,15 +61,17 @@ InteriorAR/
   * `1.8 sn Üzerinde Bekle`: Renk, Döndürme ve **+Kopyala** Menüsünü açar
   * `0.8 sn Butonda Bekle`: Rengi seçer, 45° döndürür veya eşyayı çoğaltır (`+KOPYA`)
 * **Klavye Kısayolları:**
+  * `O`: **Sanal Zemin Malzemesini Değiştir** (Açık Meşe, Koyu Ceviz, İtalyan Mermeri, Modern Beton, CAD Izgara)
+  * `U`: **Sanal Duvar Rengini Değiştir** (Sıcak Fildişi, Adaçayı Yeşili, İskandinav Gri, Derin Gece Mavisi)
+  * `B`: **Sanal Oda Boyutunu Değiştir** (Standart Salon: 5.5x4.2m, Geniş Mekan: 7.0x5.0m, Kompakt: 4.0x3.2m)
   * `1` / `2` / `3`: Hazır Oda Şablonu yükle (`1: Modern Salon`, `2: Çalışma Odası`, `3: Yatak Odası`)
   * `0`: Boş Oda (Sahnedeki tüm eşyaları temizler)
   * `P`: **3B İzometrik Stüdyo <-> 2B Kuşbakışı Kat Planı** görünümü arasında yumuşak geçiş yap
   * `Z`: Son işlemi **Geri Al (Undo)**
-  * `S` / `L`: Tasarımı `designs/kayitli_oda.json` dosyasına **Kaydet (`S`)** / **Yükle (`L`)**
+  * `S` / `L`: Tasarımı ve oda ayarlarını `designs/kayitli_oda.json` dosyasına **Kaydet (`S`)** / **Yükle (`L`)**
   * `F`: Arayüzsüz **Temiz Fotoğraf Çıktısı (Snapshot)** al (`snapshots/` klasörüne kaydeder)
   * `K`: Seçili veya tutulan mobilyayı **kopyala / çoğalt**
   * `D`: Mobilya çekmecesini aç / kapat
-  * `B`: Stüdyo Tuvali ile Canlı Kamera arasında geçiş yap
   * `V`: Sağ üstteki küçük kamera monitörünü aç / kapat
   * `R`: 45° manuel döndür
   * `+` / `-`: Büyüt / Küçült
