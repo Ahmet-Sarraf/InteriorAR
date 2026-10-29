@@ -362,6 +362,88 @@ class VirtualRoom:
         cv2.polylines(canvas, [sb_left], True, (65, 70, 82), 1, lineType=cv2.LINE_AA)
         cv2.polylines(canvas, [sb_right], True, (65, 70, 82), 1, lineType=cv2.LINE_AA)
 
+        # 10. Recessed 3D Panoramic Window on Left Wall (Z = D/2)
+        wx1, wx2 = W * 0.24, -W * 0.18
+        wy1, wy2 = 0.62, H - 0.28
+        w_depth = 0.10
+        pts_win_outer = prj([
+            [wx1, wy1, D/2],
+            [wx2, wy1, D/2],
+            [wx2, wy2, D/2],
+            [wx1, wy2, D/2],
+        ])
+        pts_win_glass = prj([
+            [wx1, wy1, D/2 + w_depth],
+            [wx2, wy1, D/2 + w_depth],
+            [wx2, wy2, D/2 + w_depth],
+            [wx1, wy2, D/2 + w_depth],
+        ])
+        pts_win_sill = prj([
+            [wx1, wy1, D/2],
+            [wx2, wy1, D/2],
+            [wx2, wy1, D/2 + w_depth],
+            [wx1, wy1, D/2 + w_depth],
+        ])
+        pts_win_jam_r = prj([
+            [wx2, wy1, D/2],
+            [wx2, wy2, D/2],
+            [wx2, wy2, D/2 + w_depth],
+            [wx2, wy1, D/2 + w_depth],
+        ])
+        cv2.fillPoly(canvas, [pts_win_outer], (52, 58, 68), lineType=cv2.LINE_AA)
+        cv2.fillPoly(canvas, [pts_win_sill], (125, 132, 145), lineType=cv2.LINE_AA)
+        cv2.fillPoly(canvas, [pts_win_jam_r], (95, 102, 115), lineType=cv2.LINE_AA)
+        cv2.fillPoly(canvas, [pts_win_glass], (218, 202, 168), lineType=cv2.LINE_AA)
+
+        # Glass reflection highlight & vertical window mullion
+        pts_glare = prj([
+            [wx1 - 0.12, wy1 + 0.08, D/2 + w_depth],
+            [wx1 - 0.48, wy1 + 0.08, D/2 + w_depth],
+            [wx1 - 0.22, wy2 - 0.08, D/2 + w_depth],
+            [wx1 - 0.02, wy2 - 0.08, D/2 + w_depth],
+        ])
+        glare_overlay = canvas.copy()
+        cv2.fillPoly(glare_overlay, [pts_glare], (248, 242, 225), lineType=cv2.LINE_AA)
+        cv2.addWeighted(glare_overlay, 0.35, canvas, 0.65, 0, canvas)
+
+        w_mid_x = (wx1 + wx2) * 0.5
+        m_bot = prj([[w_mid_x, wy1, D/2 + w_depth]])[0]
+        m_top = prj([[w_mid_x, wy2, D/2 + w_depth]])[0]
+        cv2.line(canvas, tuple(m_bot), tuple(m_top), (52, 58, 68), 2, lineType=cv2.LINE_AA)
+        cv2.polylines(canvas, [pts_win_outer], True, (42, 48, 58), 2, lineType=cv2.LINE_AA)
+
+        # 11. Warm Daylight Spill on Floor from 3D Window
+        sun_pts = prj([
+            [wx1 - 0.05, 0, D/2 - 0.18],
+            [wx2 + 0.05, 0, D/2 - 0.18],
+            [wx2 - 0.35, 0, D/2 - 1.75],
+            [wx1 - 0.45, 0, D/2 - 1.75],
+        ])
+        sun_overlay = canvas.copy()
+        cv2.fillPoly(sun_overlay, [sun_pts], (215, 235, 250), lineType=cv2.LINE_AA)
+        cv2.addWeighted(sun_overlay, 0.14, canvas, 0.86, 0, canvas)
+
+        # 12. Modern Architectural Doorway on Right Wall (X = -W/2)
+        dz1, dz2 = -D/2 + 1.35, -D/2 + 0.38
+        dh = min(1.78, H - 0.24)
+        pts_door_frame = prj([
+            [-W/2, 0,  dz1],
+            [-W/2, 0,  dz2],
+            [-W/2, dh, dz2],
+            [-W/2, dh, dz1],
+        ])
+        pts_door_leaf = prj([
+            [-W/2, 0,         dz1 - 0.05],
+            [-W/2, 0,         dz2 + 0.05],
+            [-W/2, dh - 0.05, dz2 + 0.05],
+            [-W/2, dh - 0.05, dz1 - 0.05],
+        ])
+        cv2.fillPoly(canvas, [pts_door_frame], (48, 52, 62), lineType=cv2.LINE_AA)
+        cv2.fillPoly(canvas, [pts_door_leaf], (78, 92, 114), lineType=cv2.LINE_AA)
+        cv2.polylines(canvas, [pts_door_frame], True, (35, 38, 46), 2, lineType=cv2.LINE_AA)
+        p_handle = prj([[-W/2, dh * 0.48, dz2 + 0.16]])[0]
+        cv2.circle(canvas, tuple(p_handle), 3, (190, 215, 235), -1, lineType=cv2.LINE_AA)
+
         # 13. Corner Seam & Ambient Occlusion Shading
         p_corner_bot = pts_floor[0]
         p_corner_top = pts_left_wall[2]
@@ -431,6 +513,16 @@ class VirtualRoom:
         cv2.putText(canvas, "KAPI (90cm)", (rx2 + 15, door_y + 35),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.36, (170, 150, 110), 1, cv2.LINE_AA)
 
+        # Architectural window marker on top wall (140cm)
+        win_w = 135
+        wx1 = (rx1 + rx2) // 2 - win_w // 2
+        wx2 = wx1 + win_w
+        cv2.line(canvas, (wx1, ry1), (wx2, ry1), (36, 26, 18), 6)
+        cv2.rectangle(canvas, (wx1, ry1 - 4), (wx2, ry1 + 4), (210, 225, 240), 1, cv2.LINE_AA)
+        cv2.line(canvas, (wx1, ry1), (wx2, ry1), (120, 210, 245), 2, cv2.LINE_AA)
+        cv2.putText(canvas, "PENCERE (140cm)", (wx1 + 12, ry1 + 18),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.34, (140, 200, 230), 1, cv2.LINE_AA)
+
         # Dimension labels
         dim_w_lbl = f"{size_info['w_m']}m"
         dim_d_lbl = f"{size_info['d_m']}m"
@@ -451,3 +543,85 @@ class VirtualRoom:
         cv2.putText(canvas, stamp, (24, h - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (175, 155, 115), 1, cv2.LINE_AA)
 
         return canvas
+
+    def decorate_ar_camera_frame(self, raw_frame):
+        """
+        Overlays a subtle, perspective-correct 3D spatial AR floor grid and room boundary
+        onto the live webcam feed for Real-Room Augmented Reality placement.
+        """
+        canvas = raw_frame.copy()
+        h, w = canvas.shape[:2]
+        overlay = canvas.copy()
+
+        yaw = 215.0
+        pitch = 16.0
+        ry, rx = math.radians(yaw), math.radians(pitch)
+        cos_y, sin_y = math.cos(ry), math.sin(ry)
+        cos_x, sin_x = math.cos(rx), math.sin(rx)
+        Ry = np.array([[cos_y, 0, sin_y], [0, 1, 0], [-sin_y, 0, cos_y]], dtype=np.float32)
+        Rx = np.array([[1, 0, 0], [0, cos_x, -sin_x], [0, sin_x, cos_x]], dtype=np.float32)
+        R = Rx @ Ry
+
+        size_info = self.current_size
+        W, D = size_info["w"], size_info["d"]
+        scale = size_info["scale"]
+        cx, cy = size_info["cx"], size_info["cy"]
+
+        def prj(pts_3d):
+            pts = np.asarray(pts_3d, dtype=np.float32)
+            rot = pts @ R.T
+            sx = rot[:, 0] * scale + cx
+            sy = -rot[:, 1] * scale + cy
+            return np.column_stack([sx, sy]).astype(np.int32)
+
+        pts_floor = prj([
+            [-W/2, 0,  D/2],
+            [ W/2, 0,  D/2],
+            [ W/2, 0, -D/2],
+            [-W/2, 0, -D/2],
+        ])
+        cv2.polylines(overlay, [pts_floor], True, (0, 235, 255), 2, lineType=cv2.LINE_AA)
+
+        grid_steps = 9
+        for zi in np.linspace(-D/2, D/2, grid_steps):
+            p1 = prj([[-W/2, 0, zi]])[0]
+            p2 = prj([[ W/2, 0, zi]])[0]
+            cv2.line(overlay, tuple(p1), tuple(p2), (0, 210, 240), 1, lineType=cv2.LINE_AA)
+        for xi in np.linspace(-W/2, W/2, grid_steps):
+            p1 = prj([[xi, 0, -D/2]])[0]
+            p2 = prj([[xi, 0,  D/2]])[0]
+            cv2.line(overlay, tuple(p1), tuple(p2), (0, 210, 240), 1, lineType=cv2.LINE_AA)
+
+        p_anchor = prj([[0, 0, 0]])[0]
+        cv2.drawMarker(overlay, tuple(p_anchor), (0, 255, 180), cv2.MARKER_CROSS, 22, 2, cv2.LINE_AA)
+        cv2.addWeighted(overlay, 0.32, canvas, 0.68, 0, canvas)
+
+        stamp = f"CANLI AR KAMERA MODU: {size_info['name']}"
+        cv2.putText(canvas, stamp, (24, h - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 240, 255), 1, cv2.LINE_AA)
+        return canvas
+
+    def get_2d_room_bounds(self, w=1280, h=720):
+        """Returns (rx1, ry1, rx2, ry2) of the 2D CAD room perimeter."""
+        size_info = self.current_size
+        scale_ratio = size_info["w"] / 5.6
+        box_w = int(740 * scale_ratio)
+        box_h = int(510 * (size_info["d"] / 5.4))
+        rx1 = (w - box_w) // 2
+        rx2 = rx1 + box_w
+        ry1 = 152
+        ry2 = ry1 + box_h
+        return rx1, ry1, rx2, ry2
+
+    def clamp_position(self, x, y, top_down_mode=False, w=1280, h=720):
+        """Clamps furniture position to valid room/studio bounds so items never get lost under HUD."""
+        if top_down_mode:
+            rx1, ry1, rx2, ry2 = self.get_2d_room_bounds(w, h)
+            pad = 28
+            return (
+                float(max(rx1 + pad, min(rx2 - pad, x))),
+                float(max(ry1 + pad, min(ry2 - pad, y)))
+            )
+        return (
+            float(max(130.0, min(w - 130.0, x))),
+            float(max(185.0, min(h - 65.0, y)))
+        )

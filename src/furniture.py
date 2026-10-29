@@ -274,6 +274,45 @@ class FurnitureItem:
         vis_depths = face_depths[visible_indices]
         sorted_vis = visible_indices[np.argsort(vis_depths)]
 
+        # 2. Perspective-Correct 3D Grounding Contact Shadow (ROI-blended for 60 FPS)
+        if not self.is_floor_item and not is_plan_view and hasattr(self.model, "dimensions"):
+            dx, dy, dz = self.model.dimensions
+            y_floor = -float(dy) * 0.5
+            hx = float(dx) * 0.48
+            hz = float(dz) * 0.48
+            # 8-point beveled footprint in 3D model space (shifted slightly opposite to ceiling light)
+            ox, oz = -0.03 * float(dx), -0.03 * float(dz)
+            c = 0.78
+            base_ring = np.array([
+                [ox - hx,     y_floor, oz - hz * c],
+                [ox - hx * c, y_floor, oz - hz],
+                [ox + hx * c, y_floor, oz - hz],
+                [ox + hx,     y_floor, oz - hz * c],
+                [ox + hx,     y_floor, oz + hz * c],
+                [ox + hx * c, y_floor, oz + hz],
+                [ox - hx * c, y_floor, oz + hz],
+                [ox - hx,     y_floor, oz + hz * c],
+            ], dtype=np.float32)
+
+            rot_sh = base_ring @ R.T
+            sh_x = rot_sh[:, 0] * self.scale + self.pos[0]
+            sh_y = -rot_sh[:, 1] * self.scale + self.pos[1] + (5.0 if self.is_grabbed else 2.0)
+            sh_pts = np.column_stack((sh_x, sh_y)).astype(np.int32)
+
+            sx1 = max(0, int(np.min(sh_x)) - 6)
+            sy1 = max(0, int(np.min(sh_y)) - 6)
+            sx2 = min(w, int(np.max(sh_x)) + 6)
+            sy2 = min(h, int(np.max(sh_y)) + 6)
+            if sx2 > sx1 and sy2 > sy1:
+                roi = frame[sy1:sy2, sx1:sx2]
+                sh_overlay = roi.copy()
+                local_pts = sh_pts - np.array([[sx1, sy1]], dtype=np.int32)
+                cv2.fillPoly(sh_overlay, [local_pts], (12, 14, 18), lineType=cv2.LINE_AA)
+                alpha_sh = 0.22 if self.is_grabbed else 0.30
+                cv2.addWeighted(sh_overlay, alpha_sh, roi, 1.0 - alpha_sh, 0, roi)
+                if self.is_grabbed:
+                    cv2.polylines(roi, [local_pts], True, (0, 220, 255), 1, lineType=cv2.LINE_AA)
+
         # 3. Vectorized Lambertian Lighting in Room Space (ceiling light stays above in both 3D & 2D modes)
         light_dir = np.array([0.35, 0.82, 0.45], dtype=np.float32)
         intensities = np.clip(rot_normals_room[sorted_vis] @ light_dir, 0.34, 1.0)

@@ -52,18 +52,19 @@ InteriorAR/
 
 ## 🕹️ Kontroller ve Kısayollar
 
-* **Hava Faresi (El Hareketleri):**
-  * `İşaret Parmağı`: Ekranda fare imlecini hareket ettirir
-  * `Üst Araç Çubuğu`: İmleçle `0.85 sn` bekleyerek veya çimdikleyerek **3B/2B Plan**, **Hazır Oda Şablonları (`1: Salon`, `2: Ofis`, `3: Yatak`, `0: Boş Oda`)**, **Geri Al (`Z`)**, **Kaydet (`S`)**, **Yükle (`L`)** ve **Fotoğraf (`F`)** butonlarını tetikler
-  * `1. Çimdik`: Mobilyayı tutar (el serbestçe taşınabilir, diğer eşyalarla akıllı hizalanır)
-  * `2. Çimdik`: Mobilyayı yerine bırakır ve sabitler
-  * `İki El Çimdik + Çevir`: İki el arasındaki mesafeyle mobilyayı **ölçeklendirir**, direksiyon gibi çevirerek **360° döndürür**
+* **Hava Faresi (Sağ El & Sol El Görev Ayrımı):**
+  * `SAĞ EL (İşaret Parmağı)`: Ekranda ana fare imlecini hareket ettirir
+  * `SAĞ EL (1. Çimdik)`: Mobilyayı tutar ve sürükler (diğer eşyalarla akıllı hizalanır)
+  * `SAĞ EL (2. Çimdik)`: Mobilyayı yerine bırakır ve sabitler
+  * `SOL EL (Çimdik + Hareket)`: Sağ elden tamamen bağımsız olarak; **Yukarı/Aşağı** hareketle mobilyayı **büyütür/küçültür**, **Sağa/Sola** hareketle **360° döndürür** (İmleci çalmaz, kazara bırakmaya veya sıçramaya yol açmaz!)
+  * `Üst Araç Çubuğu`: Sağ el imleciyle `0.85 sn` bekleyerek veya çimdikleyerek **3B/2B Plan**, **Canlı AR (`A`)**, **Hazır Oda Şablonları (`1: Salon`, `2: Ofis`, `3: Yatak`, `0: Boş Oda`)**, **Geri Al (`Z`)**, **Kaydet (`S`)**, **Yükle (`L`)** ve **Fotoğraf (`F`)** butonlarını tetikler
   * `1.8 sn Üzerinde Bekle`: Renk, Döndürme ve **+Kopyala** Menüsünü açar
   * `0.8 sn Butonda Bekle`: Rengi seçer, 45° döndürür veya eşyayı çoğaltır (`+KOPYA`)
 * **Klavye Kısayolları:**
+  * `A`: **Canlı AR Kamera Modu** (Gerçek oda görüntüsü üzerine 3B perspektif ızgara ve mobilya yerleştirme)
   * `O`: **Sanal Zemin Malzemesini Değiştir** (Açık Meşe, Koyu Ceviz, İtalyan Mermeri, Modern Beton, CAD Izgara)
   * `U`: **Sanal Duvar Rengini Değiştir** (Sıcak Fildişi, Adaçayı Yeşili, İskandinav Gri, Derin Gece Mavisi)
-  * `B`: **Sanal Oda Boyutunu Değiştir** (Standart Salon: 5.5x4.2m, Geniş Mekan: 7.0x5.0m, Kompakt: 4.0x3.2m)
+  * `B`: **Sanal Oda Boyutunu Değiştir** (Standart Salon, Geniş Mekan, Kompakt; mevcut mobilyaları odaya göre otomatik ölçekler)
   * `1` / `2` / `3`: Hazır Oda Şablonu yükle (`1: Modern Salon`, `2: Çalışma Odası`, `3: Yatak Odası`)
   * `0`: Boş Oda (Sahnedeki tüm eşyaları temizler)
   * `P`: **3B İzometrik Stüdyo <-> 2B Kuşbakışı Kat Planı** görünümü arasında yumuşak geçiş yap

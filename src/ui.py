@@ -119,22 +119,28 @@ class UIOverlay:
         return hovered is not None and hovered["id"] == "view_toggle"
 
     @classmethod
-    def draw_top_toolbar(cls, frame, top_down_mode, cursor_pos=None, active_preset=None, can_undo=False, room=None):
+    def draw_top_toolbar(cls, frame, top_down_mode, cursor_pos=None, active_preset=None, can_undo=False, room=None, ar_camera_mode=False):
         """
-        Draws the interactive top toolbar for switching 3D/2D view, Virtual Room Builder
-        (Zemin, Duvar, Boyut), loading Room Templates, Undo (Z), Save (S), Load (L), and Snapshot (F).
+        Draws the interactive top toolbar for switching 3D/2D view, Live AR Camera mode (A),
+        Virtual Room Builder (Zemin, Duvar, Boyut), loading Room Templates, Undo (Z), Save (S), Load (L), and Snapshot (F).
         Returns (buttons_list, hovered_button_dict_or_None).
         """
         y1, y2 = 98, 130
         curr_x = 24
-        gap = 6
+        gap = 5
 
         items_spec = [
             {
                 "id": "view_toggle",
-                "label": "2B KAT PLANI (P)" if top_down_mode else "3B STUDIO (P)",
-                "active": top_down_mode,
+                "label": "2B PLAN (P)" if top_down_mode else "3B STUDIO (P)",
+                "active": top_down_mode and not ar_camera_mode,
                 "accent": (0, 255, 160) if top_down_mode else (0, 225, 255)
+            },
+            {
+                "id": "ar_toggle",
+                "label": "CANLI AR (A)",
+                "active": ar_camera_mode,
+                "accent": (0, 255, 200)
             },
             {"id": "room_floor",   "label": "ZEMIN (O)",  "active": False, "accent": (230, 185, 90)},
             {"id": "room_wall",    "label": "DUVAR (U)",  "active": False, "accent": (140, 215, 180)},
@@ -155,8 +161,8 @@ class UIOverlay:
 
         for spec in items_spec:
             lbl = spec["label"]
-            (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.37, 1)
-            bw = tw + 18
+            (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.35, 1)
+            bw = tw + 14
             x1, x2 = curr_x, curr_x + bw
 
             is_hov = False
@@ -195,7 +201,7 @@ class UIOverlay:
             thickness = 2 if b["hovered"] else 1
             cv2.rectangle(frame, (x1, y1), (x2, y2), border_col, thickness, cv2.LINE_AA)
             txt_col = (255, 255, 255) if (b["active"] or b["hovered"]) else (205, 210, 220)
-            cv2.putText(frame, b["label"], (x1 + 9, y1 + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.37, txt_col, 1, cv2.LINE_AA)
+            cv2.putText(frame, b["label"], (x1 + 7, y1 + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.35, txt_col, 1, cv2.LINE_AA)
 
         return buttons, hovered_btn
 
@@ -442,3 +448,82 @@ class UIOverlay:
         tx = bx1 + 10
         ty = by1 + th + 6
         cv2.putText(frame, badge_text, (tx, ty), font, font_scale, (0, 245, 255), thickness, lineType=cv2.LINE_AA)
+
+    @classmethod
+    def draw_left_hand_controller(cls, frame, left_pt, is_active, item_pos=None, scale_val=135.0, rot_y=215.0, item_name=""):
+        """
+        Draws the dedicated Left-Hand Scale (Up/Down) & 360° Rotation (Left/Right) Controller HUD.
+        Completely independent of the Right-Hand cursor so bimanual control is clear and ergonomic.
+        """
+        if left_pt is None:
+            return
+
+        lx, ly = int(left_pt[0]), int(left_pt[1])
+        h, w = frame.shape[:2]
+
+        if not is_active:
+            # Draw target link line to currently selected furniture item so user sees which item is targeted
+            if item_pos is not None:
+                ix, iy = int(item_pos[0]), int(item_pos[1])
+                overlay_idle = frame.copy()
+                cv2.line(overlay_idle, (lx, ly), (ix, iy), (200, 120, 255), 1, lineType=cv2.LINE_AA)
+                cv2.circle(overlay_idle, (ix, iy), 22, (200, 120, 255), 2, lineType=cv2.LINE_AA)
+                cv2.addWeighted(overlay_idle, 0.45, frame, 0.55, 0, frame)
+
+            # Standby selector reticle for Left Hand
+            cv2.circle(frame, (lx, ly), 16, (210, 130, 255), 2, lineType=cv2.LINE_AA)
+            cv2.circle(frame, (lx, ly), 5, (0, 255, 180), -1, lineType=cv2.LINE_AA)
+            lbl = f"SOL EL HEDEF: {item_name} (1. Cimdik: Sec & Boyut/Yon Ayarla)"
+            (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.35, 1)
+            bx = max(10, min(w - tw - 16, lx - tw // 2))
+            by = max(58, ly - 24)
+            cv2.rectangle(frame, (bx - 5, by - th - 4), (bx + tw + 5, by + 4), (24, 18, 34), -1)
+            cv2.putText(frame, lbl, (bx, by), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (225, 180, 255), 1, lineType=cv2.LINE_AA)
+            return
+
+        # Active Left-Hand Pinch Controller: Draw link to target furniture item + Depth/Rotation Dial
+        overlay = frame.copy()
+        compass_r = 42
+
+        if item_pos is not None:
+            ix, iy = int(item_pos[0]), int(item_pos[1])
+            cv2.line(overlay, (lx, ly), (ix, iy), (210, 120, 255), 2, lineType=cv2.LINE_AA)
+            cv2.circle(overlay, (ix, iy), 26, (0, 255, 180), 2, lineType=cv2.LINE_AA)
+
+        cv2.circle(overlay, (lx, ly), compass_r, (28, 22, 38), -1, lineType=cv2.LINE_AA)
+        cv2.addWeighted(overlay, 0.55, frame, 0.45, 0, frame)
+
+        # Outer compass ring & active rotation arc
+        cv2.circle(frame, (lx, ly), compass_r, (210, 130, 255), 2, lineType=cv2.LINE_AA)
+        deg = int(rot_y) % 360
+        cv2.ellipse(frame, (lx, ly), (compass_r, compass_r), 0, -90, -90 + deg, (0, 255, 170), 3, lineType=cv2.LINE_AA)
+
+        # Concentric depth pulse ring (visualizes forward/backward camera depth scaling)
+        depth_r = int(max(12, min(compass_r - 6, (scale_val / 350.0) * (compass_r - 4))))
+        cv2.circle(frame, (lx, ly), depth_r, (0, 255, 180), 1, lineType=cv2.LINE_AA)
+
+        # Left/Right arrows for 360 Rotation
+        cv2.arrowedLine(frame, (lx - 12, ly), (lx - compass_r + 6, ly), (0, 225, 255), 2, cv2.LINE_AA, tipLength=0.35)
+        cv2.arrowedLine(frame, (lx + 12, ly), (lx + compass_r - 6, ly), (0, 225, 255), 2, cv2.LINE_AA, tipLength=0.35)
+        cv2.circle(frame, (lx, ly), 6, (255, 255, 255), -1, lineType=cv2.LINE_AA)
+
+        # Axis guide labels around dial
+        cv2.putText(frame, "YAKLAS: BUYUT (+)", (lx - 48, ly - compass_r - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.33, (0, 255, 180), 1, lineType=cv2.LINE_AA)
+        cv2.putText(frame, "UZAKLAS: KUCULT (-)", (lx - 52, ly + compass_r + 15), cv2.FONT_HERSHEY_SIMPLEX, 0.33, (0, 255, 180), 1, lineType=cv2.LINE_AA)
+        cv2.putText(frame, "[SAG/SOL: DONDUR]", (lx + compass_r + 8, ly + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.34, (0, 225, 255), 1, lineType=cv2.LINE_AA)
+
+        # Top measurement pill badge
+        pct = int((scale_val / 135.0) * 100)
+        badge_text = f"SOL EL [{item_name}]  OLCEK: %{pct} | YON: {deg} deg  (2. Cimdik: Sabitle)"
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        (tw, th), _ = cv2.getTextSize(badge_text, font, 0.40, 1)
+        bw, bh = tw + 18, th + 12
+        bx1 = max(10, min(w - bw - 10, lx - bw // 2))
+        by1 = max(55, ly - compass_r - bh - 22)
+        bx2, by2 = bx1 + bw, by1 + bh
+
+        sub = frame.copy()
+        cv2.rectangle(sub, (bx1, by1), (bx2, by2), (24, 18, 34), -1)
+        cv2.addWeighted(sub, 0.90, frame, 0.10, 0, frame)
+        cv2.rectangle(frame, (bx1, by1), (bx2, by2), (210, 130, 255), 1, lineType=cv2.LINE_AA)
+        cv2.putText(frame, badge_text, (bx1 + 9, by1 + th + 4), font, 0.40, (245, 230, 255), 1, lineType=cv2.LINE_AA)

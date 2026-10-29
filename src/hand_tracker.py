@@ -48,6 +48,8 @@ class HandTracker:
         )
         self.detector = vision.HandLandmarker.create_from_options(options)
         self.results = None
+        self._prev_right_palm = None
+        self._prev_left_palm = None
 
     def process(self, frame_bgr):
         """Processes a BGR OpenCV frame using MediaPipe Tasks Vision."""
@@ -73,20 +75,111 @@ class HandTracker:
 
         return hands_list
 
+    def get_separated_hands(self, frame_shape):
+        """
+        Separates detected hands into (right_hand, left_hand) for a horizontally mirrored frame.
+        - Right Hand (Sağ El): Controls Air Mouse cursor, grabbing, dragging, and dropping.
+        - Left Hand (Sol El): Controls furniture scaling (up/down) and 360° rotation (left/right).
+        Uses both MediaPipe handedness and spatial palm continuity so hands never swap mid-gesture.
+        """
+        h, w = frame_shape[:2]
+        if not self.results or not self.results.hand_landmarks:
+            self._prev_right_palm = None
+            self._prev_left_palm = None
+            return None, None
+
+        parsed = []
+        handedness_list = getattr(self.results, "handedness", None) or []
+
+        for idx, hand_landmarks in enumerate(self.results.hand_landmarks):
+            landmarks = [(int(lm.x * w), int(lm.y * h), lm.z) for lm in hand_landmarks]
+            palm_x = 0.5 * (landmarks[0][0] + landmarks[9][0])
+            palm_y = 0.5 * (landmarks[0][1] + landmarks[9][1])
+
+            # Note: On a horizontally flipped (mirrored) webcam frame,
+            # MediaPipe's anatomical "Left" label corresponds to the user's physical RIGHT hand.
+            mp_label = None
+            mp_score = 0.0
+            if idx < len(handedness_list) and handedness_list[idx]:
+                cat = handedness_list[idx][0]
+                raw_name = getattr(cat, "category_name", "") or getattr(cat, "display_name", "")
+                mp_score = float(getattr(cat, "score", 0.0))
+                if raw_name == "Left":
+                    mp_label = "RIGHT"
+                elif raw_name == "Right":
+                    mp_label = "LEFT"
+
+            parsed.append({
+                "landmarks": landmarks,
+                "palm": (palm_x, palm_y),
+                "mp_label": mp_label,
+                "mp_score": mp_score
+            })
+
+        right_hand = None
+        left_hand = None
+
+        if len(parsed) >= 2:
+            # When both hands are visible on the mirrored screen, the one further right (larger X)
+            # is physically the Right Hand, and the one further left (smaller X) is the Left Hand.
+            parsed.sort(key=lambda item: item["palm"][0])
+            left_hand = parsed[0]["landmarks"]
+            right_hand = parsed[-1]["landmarks"]
+            self._prev_left_palm = parsed[0]["palm"]
+            self._prev_right_palm = parsed[-1]["palm"]
+
+        elif len(parsed) == 1:
+            h_info = parsed[0]
+            px, py = h_info["palm"]
+            assigned = h_info["mp_label"]
+
+            # Use spatial continuity to prevent 1-frame handedness flips when rotating wrist
+            d_right = (
+                float(np.hypot(px - self._prev_right_palm[0], py - self._prev_right_palm[1]))
+                if self._prev_right_palm is not None else 9999.0
+            )
+            d_left = (
+                float(np.hypot(px - self._prev_left_palm[0], py - self._prev_left_palm[1]))
+                if self._prev_left_palm is not None else 9999.0
+            )
+
+            if d_right < 135.0 and d_right < d_left:
+                assigned = "RIGHT"
+            elif d_left < 135.0 and d_left < d_right:
+                assigned = "LEFT"
+            elif assigned is None:
+                assigned = "RIGHT" if px >= (w * 0.45) else "LEFT"
+
+            if assigned == "RIGHT":
+                right_hand = h_info["landmarks"]
+                self._prev_right_palm = (px, py)
+                self._prev_left_palm = None
+            else:
+                left_hand = h_info["landmarks"]
+                self._prev_left_palm = (px, py)
+                self._prev_right_palm = None
+
+        return right_hand, left_hand
+
     def draw_landmarks(self, frame):
-        """Draws glowing futuristic AR skeletal landmarks on the frame."""
+        """Draws glowing futuristic AR skeletal landmarks on the frame with Right/Left role colors."""
         if not self.results or not self.results.hand_landmarks:
             return
 
         h, w = frame.shape[:2]
-        for hand_lms in self.results.hand_landmarks:
-            pts = [(int(lm.x * w), int(lm.y * h)) for lm in hand_lms]
+        right_hand, left_hand = self.get_separated_hands((h, w))
+
+        for role, hand_pts, bone_col, tag in [
+            ("RIGHT", right_hand, (0, 220, 255), "SAG EL (Tut/Tasi)"),
+            ("LEFT", left_hand, (180, 120, 255), "SOL EL (Boyut/Yon)")
+        ]:
+            if hand_pts is None:
+                continue
+            pts = [(pt[0], pt[1]) for pt in hand_pts]
 
             # Draw bones
             for start_idx, end_idx in self.HAND_CONNECTIONS:
-                pt1 = pts[start_idx]
-                pt2 = pts[end_idx]
-                cv2.line(frame, pt1, pt2, (0, 220, 255), 2, lineType=cv2.LINE_AA)
+                cv2.line(frame, pts[start_idx], pts[end_idx], bone_col, 2, lineType=cv2.LINE_AA)
 
             # Draw joints
             for i, (x, y) in enumerate(pts):
@@ -94,7 +187,11 @@ class HandTracker:
                     cv2.circle(frame, (x, y), 5, (0, 255, 120), -1, lineType=cv2.LINE_AA)
                     cv2.circle(frame, (x, y), 7, (255, 255, 255), 1, lineType=cv2.LINE_AA)
                 else:
-                    cv2.circle(frame, (x, y), 3, (255, 200, 0), -1, lineType=cv2.LINE_AA)
+                    cv2.circle(frame, (x, y), 3, bone_col, -1, lineType=cv2.LINE_AA)
+
+            wx, wy = pts[0]
+            cv2.putText(frame, tag, (max(6, wx - 45), min(h - 8, wy + 22)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.38, bone_col, 1, lineType=cv2.LINE_AA)
 
     @staticmethod
     def get_fingers_up(landmarks):
@@ -116,11 +213,31 @@ class HandTracker:
         return fingers
 
     @staticmethod
-    def get_pinch(landmarks, threshold_px=42):
+    def get_hand_depth_size(landmarks):
         """
-        Reliable and responsive pinch calculation.
+        Estimates apparent hand proximity (camera depth: forward/backward) using the rigid
+        metacarpal bone lengths (Wrist 0 to Index MCP 5, Middle MCP 9, and Pinky MCP 17).
+        Increases smoothly as the hand approaches the camera; decreases as it moves away.
+        """
+        if not landmarks or len(landmarks) < 21:
+            return 0.0
+
+        w0 = np.array(landmarks[0][:2], dtype=np.float32)
+        m5 = np.array(landmarks[5][:2], dtype=np.float32)
+        m9 = np.array(landmarks[9][:2], dtype=np.float32)
+        m17 = np.array(landmarks[17][:2], dtype=np.float32)
+
+        d5 = float(np.linalg.norm(m5 - w0))
+        d9 = float(np.linalg.norm(m9 - w0))
+        d17 = float(np.linalg.norm(m17 - w0))
+        return (d5 + d9 + d17) / 3.0
+
+    @staticmethod
+    def get_pinch(landmarks, threshold_px=42, adaptive=False, was_pinching=False):
+        """
+        Reliable and responsive pinch calculation with hysteresis (Schmitt trigger).
         Measures Euclidean distance between thumb tip (4) and index tip (8).
-        Threshold of 42px reliably registers pinches at standard laptop webcam distances.
+        Hysteresis ensures pinch cleanly releases when fingers open so consecutive pinches never stick.
         """
         if not landmarks or len(landmarks) < 21:
             return False, 0, 0, 9999
@@ -129,6 +246,15 @@ class HandTracker:
         index_tip = np.array(landmarks[8][:2])
         dist = float(np.linalg.norm(thumb_tip - index_tip))
 
-        is_pinching = (dist < float(threshold_px))
+        if adaptive:
+            palm_sz = HandTracker.get_hand_depth_size(landmarks)
+            on_thresh = min(46.0, max(34.0, palm_sz * 0.36))
+            off_thresh = on_thresh + 9.0
+        else:
+            on_thresh = float(threshold_px)
+            off_thresh = float(threshold_px) + 8.0
+
+        eff_thresh = off_thresh if was_pinching else on_thresh
+        is_pinching = (dist < eff_thresh)
         center = (thumb_tip + index_tip) / 2
         return is_pinching, int(center[0]), int(center[1]), dist
