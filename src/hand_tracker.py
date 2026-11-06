@@ -1,15 +1,17 @@
 """
 HandTracker Module
-Handles Google MediaPipe Tasks Vision HandLandmarker (modern 2026 API),
-reliable pinch detection, and 21-point skeletal landmark extraction.
+Handles Google MediaPipe Tasks Vision HandLandmarker (VIDEO tracking mode),
+reliable pinch detection with Schmitt trigger hysteresis, and 21-point skeletal landmark extraction.
 """
 
 import os
+import time
 import cv2
 import numpy as np
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
+from src.text_renderer import put_text
 
 
 class HandTracker:
@@ -44,18 +46,23 @@ class HandTracker:
             min_hand_detection_confidence=min_detection_confidence,
             min_hand_presence_confidence=min_tracking_confidence,
             min_tracking_confidence=min_tracking_confidence,
-            running_mode=vision.RunningMode.IMAGE
+            running_mode=vision.RunningMode.VIDEO
         )
         self.detector = vision.HandLandmarker.create_from_options(options)
         self.results = None
+        self._last_ts_ms = 0
         self._prev_right_palm = None
         self._prev_left_palm = None
 
     def process(self, frame_bgr):
-        """Processes a BGR OpenCV frame using MediaPipe Tasks Vision."""
+        """Processes a BGR OpenCV frame using MediaPipe Tasks Vision VIDEO mode."""
         frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
-        self.results = self.detector.detect(mp_image)
+        now_ms = int(time.monotonic() * 1000)
+        if now_ms <= self._last_ts_ms:
+            now_ms = self._last_ts_ms + 1
+        self._last_ts_ms = now_ms
+        self.results = self.detector.detect_for_video(mp_image, now_ms)
         return self.results
 
     def get_hand_landmarks(self, frame_shape):
@@ -120,8 +127,6 @@ class HandTracker:
         left_hand = None
 
         if len(parsed) >= 2:
-            # When both hands are visible on the mirrored screen, the one further right (larger X)
-            # is physically the Right Hand, and the one further left (smaller X) is the Left Hand.
             parsed.sort(key=lambda item: item["palm"][0])
             left_hand = parsed[0]["landmarks"]
             right_hand = parsed[-1]["landmarks"]
@@ -133,7 +138,6 @@ class HandTracker:
             px, py = h_info["palm"]
             assigned = h_info["mp_label"]
 
-            # Use spatial continuity to prevent 1-frame handedness flips when rotating wrist
             d_right = (
                 float(np.hypot(px - self._prev_right_palm[0], py - self._prev_right_palm[1]))
                 if self._prev_right_palm is not None else 9999.0
@@ -170,18 +174,16 @@ class HandTracker:
         right_hand, left_hand = self.get_separated_hands((h, w))
 
         for role, hand_pts, bone_col, tag in [
-            ("RIGHT", right_hand, (0, 220, 255), "SAG EL (Tut/Tasi)"),
-            ("LEFT", left_hand, (180, 120, 255), "SOL EL (Boyut/Yon)")
+            ("RIGHT", right_hand, (0, 220, 255), "SAĞ EL (Tut/Taşı)"),
+            ("LEFT", left_hand, (180, 120, 255), "SOL EL (Boyut/Yön)")
         ]:
             if hand_pts is None:
                 continue
             pts = [(pt[0], pt[1]) for pt in hand_pts]
 
-            # Draw bones
             for start_idx, end_idx in self.HAND_CONNECTIONS:
                 cv2.line(frame, pts[start_idx], pts[end_idx], bone_col, 2, lineType=cv2.LINE_AA)
 
-            # Draw joints
             for i, (x, y) in enumerate(pts):
                 if i in [4, 8, 12, 16, 20]:
                     cv2.circle(frame, (x, y), 5, (0, 255, 120), -1, lineType=cv2.LINE_AA)
@@ -190,8 +192,7 @@ class HandTracker:
                     cv2.circle(frame, (x, y), 3, bone_col, -1, lineType=cv2.LINE_AA)
 
             wx, wy = pts[0]
-            cv2.putText(frame, tag, (max(6, wx - 45), min(h - 8, wy + 22)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.38, bone_col, 1, lineType=cv2.LINE_AA)
+            put_text(frame, tag, (max(6, wx - 45), min(h - 8, wy + 22)), 0.36, bone_col, 1)
 
     @staticmethod
     def get_fingers_up(landmarks):
@@ -217,7 +218,6 @@ class HandTracker:
         """
         Estimates apparent hand proximity (camera depth: forward/backward) using the rigid
         metacarpal bone lengths (Wrist 0 to Index MCP 5, Middle MCP 9, and Pinky MCP 17).
-        Increases smoothly as the hand approaches the camera; decreases as it moves away.
         """
         if not landmarks or len(landmarks) < 21:
             return 0.0
@@ -237,7 +237,6 @@ class HandTracker:
         """
         Reliable and responsive pinch calculation with hysteresis (Schmitt trigger).
         Measures Euclidean distance between thumb tip (4) and index tip (8).
-        Hysteresis ensures pinch cleanly releases when fingers open so consecutive pinches never stick.
         """
         if not landmarks or len(landmarks) < 21:
             return False, 0, 0, 9999
