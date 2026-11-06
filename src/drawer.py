@@ -1,13 +1,14 @@
 """
 Drawer Module
-Handles the slide-up Asset Drawer, dynamic 140-item catalog loading,
-category filter chips, horizontal scrolling, and deliberate dwell-time item selection.
+Handles the slide-up Asset Drawer, dynamic furniture catalog loading,
+category filter chips, fast pagination buttons (<< Önceki / Sonraki >>),
+horizontal edge scrolling, and deliberate dwell-time item selection.
 """
 
-import os
 import cv2
 import numpy as np
 from src.catalog import AssetCatalog
+from src.text_renderer import put_text, get_text_size
 
 
 class FurnitureDrawer:
@@ -17,18 +18,18 @@ class FurnitureDrawer:
 
         # Dynamic Catalog
         self.catalog = AssetCatalog(assets_dir=assets_dir)
-        self.active_category = "TUMU"
+        self.active_category = "TÜMÜ"
         self.filtered_items = self.catalog.get_items(self.active_category)
 
         # Drawer State & Animation
         self.is_open = False
-        self.max_height = 188
+        self.max_height = 192
         self.current_height = 0.0
 
         # Horizontal Scroll
         self.scroll_x = 0.0
         self.target_scroll_x = 0.0
-        self.card_w = 104
+        self.card_w = 106
         self.card_h = 124
         self.card_gap = 12
         self.padding_x = 36
@@ -36,11 +37,14 @@ class FurnitureDrawer:
         # Swipe gesture tracking
         self.wrist_history = []
 
-        # Category chip regions: [{'name', 'bbox'}]
+        # Category chip regions & pagination button regions
         self.category_chips = []
+        self.nav_buttons = []
 
     def set_category(self, cat_name):
         """Switches active category and resets scroll."""
+        if cat_name == "TUMU":
+            cat_name = "TÜMÜ"
         if cat_name in AssetCatalog.CATEGORIES and cat_name != self.active_category:
             self.active_category = cat_name
             self.filtered_items = self.catalog.get_items(cat_name)
@@ -55,6 +59,20 @@ class FurnitureDrawer:
 
     def close(self):
         self.is_open = False
+
+    def _max_scroll(self):
+        total_content_w = len(self.filtered_items) * (self.card_w + self.card_gap) + self.padding_x * 2
+        return max(0.0, float(total_content_w - self.w))
+
+    def page_prev(self):
+        """Jumps one screen width to the left."""
+        step = float((self.card_w + self.card_gap) * 7)
+        self.target_scroll_x = max(0.0, self.target_scroll_x - step)
+
+    def page_next(self):
+        """Jumps one screen width to the right."""
+        step = float((self.card_w + self.card_gap) * 7)
+        self.target_scroll_x = min(self._max_scroll(), self.target_scroll_x + step)
 
     def update_gesture(self, landmarks, fingers):
         """
@@ -88,33 +106,30 @@ class FurnitureDrawer:
 
     def update_scroll(self, cursor_pos):
         """Smoothly scrolls the drawer cards if cursor is near left or right edges."""
-        if not self.is_open or cursor_pos is None or self.current_height < 80:
+        if not self.is_open or self.current_height < 80:
             return
 
-        cx, cy = cursor_pos
-        drawer_top = self.h - self.current_height
-        # Only scroll if cursor is in the card area (below category bar)
-        if cy < drawer_top + 34:
-            return
+        max_scroll = self._max_scroll()
 
-        total_content_w = len(self.filtered_items) * (self.card_w + self.card_gap) + self.padding_x * 2
-        max_scroll = max(0.0, total_content_w - self.w)
+        if cursor_pos is not None:
+            cx, cy = cursor_pos
+            drawer_top = self.h - self.current_height
+            if cy >= drawer_top + 36:
+                if cx > self.w - 175:
+                    speed = ((cx - (self.w - 175)) / 175.0) * 20.0
+                    self.target_scroll_x = min(max_scroll, self.target_scroll_x + speed)
+                elif cx < 175:
+                    speed = ((175 - cx) / 175.0) * 20.0
+                    self.target_scroll_x = max(0.0, self.target_scroll_x - speed)
 
-        if cx > self.w - 180:
-            speed = ((cx - (self.w - 180)) / 180.0) * 18.0
-            self.target_scroll_x = min(max_scroll, self.target_scroll_x + speed)
-        elif cx < 180:
-            speed = (((180 - cx)) / 180.0) * 18.0
-            self.target_scroll_x = max(0.0, self.target_scroll_x - speed)
-
-        self.scroll_x = 0.82 * self.scroll_x + 0.18 * self.target_scroll_x
+        self.scroll_x = 0.80 * self.scroll_x + 0.20 * self.target_scroll_x
 
     def check_tab_click(self, cursor_pos):
         """Checks if cursor clicked on the toggle tab."""
         if cursor_pos is None:
             return False
         cx, cy = cursor_pos
-        tab_w = 270
+        tab_w = 285
         tab_h = 32
         tab_x = (self.w - tab_w) // 2
         tab_y = int(self.h - self.current_height - tab_h)
@@ -122,10 +137,14 @@ class FurnitureDrawer:
         return (tab_x <= cx <= tab_x + tab_w) and (tab_y <= cy <= tab_y + tab_h)
 
     def check_category_click(self, cursor_pos):
-        """Checks if cursor clicked any category filter chip."""
+        """Checks if cursor clicked any category filter chip or pagination button."""
         if not self.is_open or cursor_pos is None or self.current_height < 100:
             return None
         cx, cy = cursor_pos
+        for nav in self.nav_buttons:
+            x1, y1, x2, y2 = nav["bbox"]
+            if x1 <= cx <= x2 and y1 <= cy <= y2:
+                return nav["action"]
         for chip in self.category_chips:
             x1, y1, x2, y2 = chip["bbox"]
             if x1 <= cx <= x2 and y1 <= cy <= y2:
@@ -149,12 +168,12 @@ class FurnitureDrawer:
         return None
 
     def draw(self, frame, cursor_pos=None):
-        """Renders the drawer, category chips, bottom tab, and cards."""
+        """Renders the drawer, category chips, pagination buttons, bottom tab, and cards."""
         target_h = float(self.max_height) if self.is_open else 0.0
         self.current_height = 0.82 * self.current_height + 0.18 * target_h
 
         # 1. DRAW BOTTOM HANDLE TAB
-        tab_w = 270
+        tab_w = 285
         tab_h = 28
         tab_x = (self.w - tab_w) // 2
         tab_y = int(self.h - self.current_height - tab_h)
@@ -168,17 +187,16 @@ class FurnitureDrawer:
         tab_border = (0, 230, 255) if tab_hovered else (75, 80, 95)
         cv2.rectangle(frame, (tab_x, tab_y), (tab_x + tab_w, tab_y + tab_h), tab_border, 1, cv2.LINE_AA)
 
-        count_text = f" ({len(self.filtered_items)} Aset)"
-        tab_text = " [ v CEKMECEYI KAPAT ] " if self.is_open else f" [ ^ MOBILYA CEKMECESI{count_text} ] "
+        count_text = f" ({len(self.filtered_items)} Eşya)"
+        tab_text = " [ v ÇEKMECEYİ KAPAT (D) ] " if self.is_open else f" [ ^ MOBİLYA ÇEKMECESİ{count_text} ] "
         text_col = (0, 230, 255) if tab_hovered else (200, 205, 215)
-        cv2.putText(frame, tab_text, (tab_x + 10, tab_y + 19), cv2.FONT_HERSHEY_SIMPLEX, 0.42, text_col, 1, cv2.LINE_AA)
+        put_text(frame, tab_text, (tab_x + 12, tab_y + 19), 0.40, text_col, 1)
 
         # 2. DRAW DRAWER BODY
         if self.current_height > 10:
             dh = int(self.current_height)
             drawer_top = self.h - dh
 
-            # Glass background
             overlay_d = frame.copy()
             cv2.rectangle(overlay_d, (0, drawer_top), (self.w, self.h), (16, 18, 24), -1)
             cv2.addWeighted(overlay_d, 0.93, frame, 0.07, 0, frame)
@@ -189,11 +207,12 @@ class FurnitureDrawer:
             chip_h = 24
             curr_chip_x = self.padding_x
             self.category_chips = []
+            self.nav_buttons = []
 
             for cat in AssetCatalog.CATEGORIES:
                 cat_count = len(self.catalog.get_items(cat))
                 cat_label = f"{cat} ({cat_count})"
-                text_size = cv2.getTextSize(cat_label, cv2.FONT_HERSHEY_SIMPLEX, 0.38, 1)[0]
+                text_size, _ = get_text_size(cat_label, 0.37, 1)
                 chip_w = text_size[0] + 16
 
                 is_active = (cat == self.active_category)
@@ -208,13 +227,44 @@ class FurnitureDrawer:
                 cv2.rectangle(frame, (curr_chip_x, chip_y), (curr_chip_x + chip_w, chip_y + chip_h), chip_bg, -1)
                 cv2.rectangle(frame, (curr_chip_x, chip_y), (curr_chip_x + chip_w, chip_y + chip_h), chip_border, 1, cv2.LINE_AA)
                 chip_txt_col = (255, 255, 255) if is_active else ((0, 230, 255) if is_chip_hovered else (180, 185, 195))
-                cv2.putText(frame, cat_label, (curr_chip_x + 8, chip_y + 16), cv2.FONT_HERSHEY_SIMPLEX, 0.38, chip_txt_col, 1, cv2.LINE_AA)
+                put_text(frame, cat_label, (curr_chip_x + 8, chip_y + 17), 0.37, chip_txt_col, 1)
 
                 self.category_chips.append({
                     "name": cat,
                     "bbox": (curr_chip_x, chip_y, curr_chip_x + chip_w, chip_y + chip_h)
                 })
-                curr_chip_x += chip_w + 10
+                curr_chip_x += chip_w + 8
+
+            # Fast Pagination Buttons on top-right of drawer bar
+            max_scr = self._max_scroll()
+            total_pages = max(1, int(np.ceil((max_scr + self.w) / float(self.w))))
+            curr_page = min(total_pages, int(round(self.scroll_x / max(1.0, float(self.w) * 0.75))) + 1)
+
+            nav_specs = [
+                ("PAGE_PREV", "<< Önceki"),
+                ("PAGE_NEXT", "Sonraki >>"),
+            ]
+            nav_x = self.w - 235
+            for action_id, lbl in nav_specs:
+                (tw, _), _ = get_text_size(lbl, 0.36, 1)
+                bw = tw + 16
+                is_hov = False
+                if cursor_pos:
+                    cx, cy = cursor_pos
+                    is_hov = (nav_x <= cx <= nav_x + bw and chip_y <= cy <= chip_y + chip_h)
+                bg = (42, 52, 68) if is_hov else (26, 30, 38)
+                bdr = (0, 230, 255) if is_hov else (75, 85, 105)
+                cv2.rectangle(frame, (nav_x, chip_y), (nav_x + bw, chip_y + chip_h), bg, -1)
+                cv2.rectangle(frame, (nav_x, chip_y), (nav_x + bw, chip_y + chip_h), bdr, 1, cv2.LINE_AA)
+                put_text(frame, lbl, (nav_x + 8, chip_y + 17), 0.36, (0, 235, 255) if is_hov else (210, 215, 225), 1)
+                self.nav_buttons.append({
+                    "action": action_id,
+                    "bbox": (nav_x, chip_y, nav_x + bw, chip_y + chip_h)
+                })
+                nav_x += bw + 8
+
+            page_lbl = f"{curr_page}/{total_pages}"
+            put_text(frame, page_lbl, (nav_x + 2, chip_y + 17), 0.35, (150, 165, 185), 1)
 
             # Draw Cards
             card_y = drawer_top + 42
@@ -242,7 +292,7 @@ class FurnitureDrawer:
                 if icon is not None and icon.shape[0] > 0:
                     iw, ih = icon.shape[1], icon.shape[0]
                     ix = card_x + (self.card_w - iw) // 2
-                    iy = card_y + 12
+                    iy = card_y + 10
 
                     if 0 <= ix and ix + iw <= self.w and 0 <= iy and iy + ih <= self.h:
                         if icon.shape[2] == 4:
@@ -254,20 +304,21 @@ class FurnitureDrawer:
                         else:
                             frame[iy:iy+ih, ix:ix+iw] = icon[:, :, :3]
 
-                # Draw Name
+                # Draw Turkish Name cleanly wrapped on 1 or 2 lines
                 name_words = item["name"].split()
                 if len(name_words) == 1:
-                    cv2.putText(frame, name_words[0], (card_x + 6, card_y + self.card_h - 14),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.35, (230, 230, 240), 1, cv2.LINE_AA)
+                    put_text(frame, name_words[0], (card_x + 6, card_y + self.card_h - 14), 0.34, (235, 235, 245), 1)
                 else:
-                    cv2.putText(frame, name_words[0], (card_x + 6, card_y + self.card_h - 22),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.35, (230, 230, 240), 1, cv2.LINE_AA)
-                    cv2.putText(frame, " ".join(name_words[1:]), (card_x + 6, card_y + self.card_h - 8),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.35, (200, 200, 210), 1, cv2.LINE_AA)
+                    line1 = name_words[0]
+                    line2 = " ".join(name_words[1:])
+                    if len(line2) > 15 and len(name_words) >= 3:
+                        line1 = " ".join(name_words[:2])
+                        line2 = " ".join(name_words[2:])
+                    put_text(frame, line1, (card_x + 6, card_y + self.card_h - 23), 0.33, (235, 235, 245), 1)
+                    put_text(frame, line2, (card_x + 6, card_y + self.card_h - 8), 0.32, (195, 205, 220), 1)
 
-            # Scroll indicators
+            # Scroll edge indicators
             if self.scroll_x > 10:
-                cv2.putText(frame, "<", (12, drawer_top + 100), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 220, 255), 2, cv2.LINE_AA)
-            total_content_w = len(self.filtered_items) * (self.card_w + self.card_gap) + self.padding_x * 2
-            if self.scroll_x < total_content_w - self.w - 10:
-                cv2.putText(frame, ">", (self.w - 24, drawer_top + 100), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 220, 255), 2, cv2.LINE_AA)
+                put_text(frame, "<", (10, drawer_top + 105), 0.75, (0, 220, 255), 2)
+            if self.scroll_x < max_scr - 10:
+                put_text(frame, ">", (self.w - 24, drawer_top + 105), 0.75, (0, 220, 255), 2)
