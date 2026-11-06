@@ -1,90 +1,88 @@
 """
 Trash Module
-Handles the interactive Trash Can / Delete Zone.
-Positioned comfortably at the middle-left of the screen to stay well inside
-the camera field of view, with an expanded magnetic drop zone.
+Handles the ergonomic Top-Center Delete Capsule (Drop Zone) that appears
+automatically when the user is holding a furniture item, right in the center
+of the camera's sweet spot so the hand never has to stretch to screen edges.
 """
 
 import math
 import time
 import cv2
 import numpy as np
-from src.text_renderer import put_text
+from src.text_renderer import put_text, get_text_size
 
 
 class TrashCan:
-    def __init__(self, center=(85, 260), radius=38):
+    def __init__(self, center=(640, 164), radius=38):
         self.center = center
         self.base_radius = radius
-        self.current_radius = float(radius)
+        self.half_w = 155
+        self.half_h = 26
 
     def contains_point(self, pt):
         """
-        Expanded magnetic hit zone so user's hand doesn't have to stretch
-        to the extreme edges of the camera view.
+        Checks if cursor point (x, y) is inside the top-center delete capsule.
         """
         if pt is None:
             return False
         cx, cy = self.center
         x, y = pt
-        dist = math.hypot(x - cx, y - cy)
-        return dist <= (self.current_radius + 45)
+        return (abs(x - cx) <= self.half_w + 18) and (abs(y - cy) <= self.half_h + 14)
 
     def draw(self, frame, is_holding=False, is_hovered=False):
-        """Renders the animated trash zone onto the frame."""
+        """
+        Renders the sleek top-center delete drop capsule ONLY when holding an item,
+        keeping the studio view completely clean otherwise.
+        """
+        if not is_holding:
+            return
+
         cx, cy = self.center
+        pulse = int(math.sin(time.time() * 8.0) * 4.0)
+        hw = self.half_w + (10 if is_hovered else pulse)
+        hh = self.half_h + (4 if is_hovered else 0)
 
-        if is_holding:
-            pulse = math.sin(time.time() * 7.5) * 5.0
-            target_r = self.base_radius + 8.0 + pulse
-            if is_hovered:
-                target_r = self.base_radius + 14.0
-            self.current_radius = 0.8 * self.current_radius + 0.2 * target_r
-        else:
-            self.current_radius = 0.85 * self.current_radius + 0.15 * self.base_radius
-
-        r = int(self.current_radius)
+        x1, y1 = cx - hw, cy - hh
+        x2, y2 = cx + hw, cy + hh
 
         overlay = frame.copy()
         if is_hovered:
-            bg_col = (25, 25, 180)       # Bright Crimson
-            border_col = (70, 70, 255)
-        elif is_holding:
-            bg_col = (20, 20, 75)        # Pulsing Red
-            border_col = (50, 50, 230)
+            bg_col = (25, 25, 195)       # Bright Crimson when hovered
+            border_col = (90, 90, 255)
+            alpha = 0.92
         else:
-            bg_col = (28, 30, 38)        # Dark slate
-            border_col = (65, 70, 85)
+            bg_col = (24, 22, 78)        # Deep pulsing ruby slate
+            border_col = (65, 65, 235)
+            alpha = 0.84
 
-        cv2.circle(overlay, (cx, cy), r, bg_col, -1, lineType=cv2.LINE_AA)
-        cv2.addWeighted(overlay, 0.85, frame, 0.15, 0, frame)
-        cv2.circle(frame, (cx, cy), r, border_col, 2, lineType=cv2.LINE_AA)
+        cv2.rectangle(overlay, (x1, y1), (x2, y2), bg_col, -1, lineType=cv2.LINE_AA)
+        cv2.addWeighted(overlay, alpha, frame, 1.0 - alpha, 0, frame)
+        cv2.rectangle(frame, (x1, y1), (x2, y2), border_col, 2 if is_hovered else 1, lineType=cv2.LINE_AA)
 
-        icon_col = (255, 255, 255) if (is_holding or is_hovered) else (145, 150, 165)
-
-        bw = 14
-        bh = 19
-        top_y = cy - 4
+        # Draw compact trash bin icon on the left side of the capsule
+        ix = x1 + 26
+        iy = cy + 2
+        icon_col = (255, 255, 255) if is_hovered else (210, 210, 255)
+        bw, bh = 9, 13
+        top_y = iy - 5
         bot_y = top_y + bh
         pts_body = np.array([
-            [cx - bw, top_y],
-            [cx + bw, top_y],
-            [cx + bw - 3, bot_y],
-            [cx - bw + 3, bot_y]
+            [ix - bw, top_y],
+            [ix + bw, top_y],
+            [ix + bw - 2, bot_y],
+            [ix - bw + 2, bot_y]
         ], dtype=np.int32)
         cv2.polylines(frame, [pts_body], isClosed=True, color=icon_col, thickness=2, lineType=cv2.LINE_AA)
-
-        cv2.line(frame, (cx - 5, top_y + 3), (cx - 4, bot_y - 2), icon_col, 1, lineType=cv2.LINE_AA)
-        cv2.line(frame, (cx, top_y + 3), (cx, bot_y - 2), icon_col, 1, lineType=cv2.LINE_AA)
-        cv2.line(frame, (cx + 5, top_y + 3), (cx + 4, bot_y - 2), icon_col, 1, lineType=cv2.LINE_AA)
+        cv2.line(frame, (ix - 3, top_y + 3), (ix - 2, bot_y - 2), icon_col, 1, lineType=cv2.LINE_AA)
+        cv2.line(frame, (ix + 3, top_y + 3), (ix + 2, bot_y - 2), icon_col, 1, lineType=cv2.LINE_AA)
 
         if is_hovered:
-            cv2.line(frame, (cx - bw - 4, top_y - 2), (cx + bw + 3, top_y - 12), icon_col, 2, lineType=cv2.LINE_AA)
+            cv2.line(frame, (ix - bw - 2, top_y - 2), (ix + bw + 2, top_y - 8), icon_col, 2, lineType=cv2.LINE_AA)
         else:
-            cv2.line(frame, (cx - bw - 3, top_y), (cx + bw + 3, top_y), icon_col, 2, lineType=cv2.LINE_AA)
-            cv2.line(frame, (cx - 5, top_y - 4), (cx + 5, top_y - 4), icon_col, 2, lineType=cv2.LINE_AA)
+            cv2.line(frame, (ix - bw - 2, top_y), (ix + bw + 2, top_y), icon_col, 2, lineType=cv2.LINE_AA)
 
-        if is_hovered:
-            put_text(frame, "SİLMEK İÇİN BIRAKIN", (cx + r + 12, cy + 5), 0.46, (60, 60, 255), 2)
-        elif is_holding:
-            put_text(frame, "Çöp Kutusu (Sil)", (cx + r + 10, cy + 5), 0.42, (180, 180, 230), 1)
+        label = "BIRAKINCA SİLİNİR!" if is_hovered else "SİLMEK İÇİN BURAYA BIRAKIN (veya X)"
+        (tw, th), _ = get_text_size(label, 0.40, 2 if is_hovered else 1)
+        tx = ix + 20
+        ty = cy + th // 2
+        put_text(frame, label, (tx, ty), 0.40, (255, 255, 255) if is_hovered else (230, 220, 255), 2 if is_hovered else 1)

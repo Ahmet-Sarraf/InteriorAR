@@ -313,12 +313,13 @@ def main():
     tracker = HandTracker(max_num_hands=2, min_detection_confidence=0.7, min_tracking_confidence=0.6)
     cursor = AirCursor(smoothing_factor=0.35)
     drawer = FurnitureDrawer(assets_dir=assets_dir, screen_w=1280, screen_h=720)
-    trash_can = TrashCan(center=(85, 270), radius=38)
+    trash_can = TrashCan(center=(640, 164), radius=38)
 
     item_dwell_timer = DwellTimer(target_time=1.8, max_drift_px=45)
     card_dwell_timer = DwellTimer(target_time=2.0, max_drift_px=36)
     menu_dwell_timer = DwellTimer(target_time=0.8, max_drift_px=32)
     toolbar_dwell_timer = DwellTimer(target_time=0.85, max_drift_px=30)
+    trash_dwell_timer = DwellTimer(target_time=0.85, max_drift_px=45)
 
     held_item = None
     offset_x = 0.0
@@ -435,6 +436,24 @@ def main():
                 active_preset = preset_key
                 status_message = f"ŞABLON YÜKLENDİ: {title} ({len(scene_items)} eşya hazır!)"
                 status_type = "SUCCESS"
+                status_timer = time.time()
+
+        elif action_id == "delete_item":
+            target_del = held_item if held_item is not None else active_menu_item
+            if target_del is not None and target_del in scene_items:
+                history.push_undo(scene_items, room=room)
+                deleted_name = target_del.name
+                scene_items.remove(target_del)
+                held_item = None
+                grabbed_via_pinch = False
+                menu_open = False
+                active_menu_item = scene_items[-1] if scene_items else None
+                status_message = f"SİLİNDİ: {deleted_name} sahneden kaldırıldı (Z ile geri alabilirsiniz)."
+                status_type = "SUCCESS"
+                status_timer = time.time()
+            else:
+                status_message = "SİL: Silinecek seçili bir eşya yok."
+                status_type = "WARNING"
                 status_timer = time.time()
 
         elif action_id == "clear_room":
@@ -836,50 +855,126 @@ def main():
                     grabbed_via_pinch = False
 
                 elif held_item is None and not drawer.is_open:
-                    clicked_item = None
-                    for it in reversed(sort_scene_for_depth(scene_items)):
-                        if it.contains_point(cursor_pos):
-                            clicked_item = it
-                            break
+                    clicked_menu_btn = None
+                    if menu_open and active_menu_item and active_menu_item in scene_items:
+                        for btn in active_menu_buttons:
+                            bx1, by1, bx2, by2 = btn["bbox"]
+                            if bx1 <= cursor_pos[0] <= bx2 and by1 <= cursor_pos[1] <= by2:
+                                clicked_menu_btn = btn
+                                break
 
-                    if clicked_item:
-                        if clicked_item in dropped_cooldowns:
-                            elapsed_drop = time.time() - dropped_cooldowns[clicked_item]
-                            if elapsed_drop < 2.0:
-                                rem = round(2.0 - elapsed_drop, 1)
-                                status_message = f"KORUMA: {clicked_item.name} henüz bırakıldı ({rem}sn bekleyin)"
-                                status_type = "WARNING"
-                                status_timer = time.time()
-                                clicked_item = None
+                    if clicked_menu_btn is not None:
+                        action = clicked_menu_btn.get("action")
+                        if action == "rotate":
+                            history.push_undo(scene_items, room=room)
+                            active_menu_item.update_transform(delta_rot=45)
+                            status_message = f"{active_menu_item.name} 45° döndürüldü."
+                            status_type = "INFO"
+                        elif action == "duplicate":
+                            history.push_undo(scene_items, room=room)
+                            cloned = active_menu_item.clone(offset=(30, 20))
+                            cloned.pos[0] = float(cursor_pos[0])
+                            cloned.pos[1] = float(cursor_pos[1])
+                            scene_items.append(cloned)
+                            held_item = cloned
+                            active_menu_item = cloned
+                            grabbed_at_time = time.time()
+                            grabbed_via_pinch = False
+                            offset_x = 0.0
+                            offset_y = 0.0
+                            menu_open = False
+                            status_message = f"KOPYALANDI: {cloned.name} çoğaltıldı - İstediğiniz yere bırakın."
+                            status_type = "HOLDING"
+                        elif action == "delete":
+                            history.push_undo(scene_items, room=room)
+                            deleted_name = active_menu_item.name
+                            if active_menu_item in scene_items:
+                                scene_items.remove(active_menu_item)
+                            active_menu_item = scene_items[-1] if scene_items else None
+                            menu_open = False
+                            status_message = f"SİLİNDİ: {deleted_name} menüden silindi (Z ile geri alabilirsiniz)."
+                            status_type = "SUCCESS"
+                        elif action == "close":
+                            menu_open = False
+                            status_message = "Ayar menüsü kapatıldı."
+                            status_type = "INFO"
+                        else:
+                            history.push_undo(scene_items, room=room)
+                            active_menu_item.custom_color = clicked_menu_btn["bgr"]
+                            status_message = f"Renk güncellendi: {clicked_menu_btn['name']}"
+                            status_type = "INFO"
+                        status_timer = time.time()
+                        menu_dwell_timer.reset()
+                    else:
+                        clicked_item = None
+                        for it in reversed(sort_scene_for_depth(scene_items)):
+                            if it.contains_point(cursor_pos):
+                                clicked_item = it
+                                break
 
                         if clicked_item:
-                            history.push_undo(scene_items, room=room)
-                            held_item = clicked_item
-                            grabbed_at_time = time.time()
-                            grabbed_via_pinch = True
-                            offset_x = clicked_item.pos[0] - cursor_pos[0]
-                            offset_y = clicked_item.pos[1] - cursor_pos[1]
-                            status_message = f"SAĞ EL TUTUYOR: {clicked_item.name} | SOL EL çimdikle Boyut & 360° Yön ayarlayın."
-                            status_type = "HOLDING"
-                            status_timer = time.time()
-                            menu_open = False
-                            active_menu_item = clicked_item
-                            item_dwell_timer.reset()
+                            if clicked_item in dropped_cooldowns:
+                                elapsed_drop = time.time() - dropped_cooldowns[clicked_item]
+                                if elapsed_drop < 2.0:
+                                    rem = round(2.0 - elapsed_drop, 1)
+                                    status_message = f"KORUMA: {clicked_item.name} henüz bırakıldı ({rem}sn bekleyin)"
+                                    status_type = "WARNING"
+                                    status_timer = time.time()
+                                    clicked_item = None
+
+                            if clicked_item:
+                                history.push_undo(scene_items, room=room)
+                                held_item = clicked_item
+                                grabbed_at_time = time.time()
+                                grabbed_via_pinch = True
+                                offset_x = clicked_item.pos[0] - cursor_pos[0]
+                                offset_y = clicked_item.pos[1] - cursor_pos[1]
+                                status_message = f"SAĞ EL TUTUYOR: {clicked_item.name} | SOL EL çimdikle Boyut & 360° Yön ayarlayın."
+                                status_type = "HOLDING"
+                                status_timer = time.time()
+                                menu_open = False
+                                active_menu_item = clicked_item
+                                item_dwell_timer.reset()
 
             # 5. UPDATE HELD ITEM POSITION + SMART MAGNETIC ALIGNMENT GUIDES
             if held_item is not None:
                 if not is_scaling_mode:
-                    raw_x = cursor_pos[0] + offset_x
-                    raw_y = cursor_pos[1] + offset_y
-                    snapped_x, snapped_y, active_guides = compute_smart_alignment(
-                        raw_x, raw_y, held_item, scene_items, w, h, top_down_mode=top_down_mode, room=room
-                    )
-                    held_item.pos[0] = snapped_x
-                    held_item.pos[1] = snapped_y
-                    current_mode = f"TAŞIYOR: {held_item.name}"
+                    if trash_can.contains_point(cursor_pos):
+                        # Bypass room wall clamping when hovering over the Top-Center Delete Capsule!
+                        held_item.pos[0] = float(cursor_pos[0])
+                        held_item.pos[1] = float(cursor_pos[1])
+                        active_guides = []
+                        del_prog, del_trig = trash_dwell_timer.update(cursor_pos, "TRASH_DROP")
+                        dwell_progress = del_prog
+                        current_mode = f"SİLİNİYOR: {held_item.name} (%{int(del_prog * 100)})"
+                        if del_trig:
+                            deleted_name = held_item.name
+                            if held_item in scene_items:
+                                scene_items.remove(held_item)
+                            if active_menu_item == held_item:
+                                active_menu_item = scene_items[-1] if scene_items else None
+                                menu_open = False
+                            held_item = None
+                            grabbed_via_pinch = False
+                            trash_dwell_timer.reset()
+                            status_message = f"SİLİNDİ: {deleted_name} silme alanına bırakıldı (Z ile geri alabilirsiniz)."
+                            status_type = "SUCCESS"
+                            status_timer = time.time()
+                    else:
+                        trash_dwell_timer.reset()
+                        raw_x = cursor_pos[0] + offset_x
+                        raw_y = cursor_pos[1] + offset_y
+                        snapped_x, snapped_y, active_guides = compute_smart_alignment(
+                            raw_x, raw_y, held_item, scene_items, w, h, top_down_mode=top_down_mode, room=room
+                        )
+                        held_item.pos[0] = snapped_x
+                        held_item.pos[1] = snapped_y
+                        current_mode = f"TAŞIYOR: {held_item.name}"
                 else:
+                    trash_dwell_timer.reset()
                     current_mode = f"İKİ EL ÖLÇEK & 360° DÖNDÜRME ({held_item.name})"
-                cursor_state = "HOLDING"
+                if held_item is not None:
+                    cursor_state = "HOLDING"
                 item_dwell_timer.reset()
 
             # 6. HOVER & DWELL-TIME MENU INTERACTION
@@ -920,6 +1015,15 @@ def main():
                                 menu_open = False
                                 status_message = f"KOPYALANDI: {cloned.name} çoğaltıldı - İstediğiniz yere bırakın."
                                 status_type = "HOLDING"
+                            elif action == "delete":
+                                history.push_undo(scene_items, room=room)
+                                deleted_name = active_menu_item.name
+                                if active_menu_item in scene_items:
+                                    scene_items.remove(active_menu_item)
+                                active_menu_item = scene_items[-1] if scene_items else None
+                                menu_open = False
+                                status_message = f"SİLİNDİ: {deleted_name} menüden silindi (Z ile geri alabilirsiniz)."
+                                status_type = "SUCCESS"
                             elif action == "close":
                                 menu_open = False
                                 status_message = "Ayar menüsü kapatıldı."
@@ -1177,19 +1281,8 @@ def main():
                     status_timer = time.time()
                 held_item = None
                 grabbed_via_pinch = False
-        elif key in (8, 127):  # Backspace or Delete
-            if held_item and held_item in scene_items:
-                history.push_undo(scene_items, room=room)
-                deleted_name = held_item.name
-                scene_items.remove(held_item)
-                if active_menu_item == held_item:
-                    active_menu_item = None
-                    menu_open = False
-                held_item = None
-                grabbed_via_pinch = False
-                status_message = f"SİLİNDİ: {deleted_name} sahneden silindi (Z ile geri alabilirsiniz)."
-                status_type = "SUCCESS"
-                status_timer = time.time()
+        elif key in (8, 127, ord('x'), ord('X')):  # Backspace, Delete, or X key -> Delete held or active item
+            trigger_toolbar_action("delete_item", base_bg)
 
     cap.release()
     cv2.destroyAllWindows()

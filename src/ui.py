@@ -20,6 +20,7 @@ class UIOverlay:
         {"name": "Antrasit Gri",    "bgr": (50, 50, 50),    "rgb_hex": "#323232"},
         {"name": "Döndür 45°",      "bgr": (200, 180, 70),  "action": "rotate"},
         {"name": "Kopyala (+)",     "bgr": (150, 210, 55),  "action": "duplicate"},
+        {"name": "Eşyayı Sil",      "bgr": (40, 40, 220),   "action": "delete"},
         {"name": "Kapat",           "bgr": (80, 80, 100),   "action": "close"},
     ]
 
@@ -148,6 +149,7 @@ class UIOverlay:
             {"id": "preset_salon", "label": "1: SALON",   "active": (active_preset == "salon"), "accent": (255, 200, 60)},
             {"id": "preset_ofis",  "label": "2: OFİS",    "active": (active_preset == "ofis"),  "accent": (255, 200, 60)},
             {"id": "preset_yatak", "label": "3: YATAK",   "active": (active_preset == "yatak"), "accent": (255, 200, 60)},
+            {"id": "delete_item",  "label": "SİL (X)",    "active": False,                      "accent": (70, 70, 255)},
             {"id": "clear_room",   "label": "0: BOŞ",     "active": False,                      "accent": (140, 150, 255)},
             {"id": "undo",         "label": "GERİ (Z)",   "active": False,                      "accent": (0, 230, 255) if can_undo else (90, 95, 105)},
             {"id": "redo",         "label": "İLERİ (Y)",  "active": False,                      "accent": (0, 230, 255) if can_redo else (90, 95, 105)},
@@ -368,6 +370,8 @@ class UIOverlay:
                 put_text(frame, "45°", (bx + 11, by + 28), 0.38, (0, 0, 0), 2)
             elif item.get("action") == "duplicate":
                 put_text(frame, "+KOPYA", (bx + 3, by + 27), 0.30, (0, 0, 0), 2)
+            elif item.get("action") == "delete":
+                put_text(frame, "SİL", (bx + 12, by + 28), 0.38, (255, 255, 255), 2)
             elif item.get("action") == "close":
                 put_text(frame, "X", (bx + 17, by + 30), 0.52, (255, 255, 255), 2)
 
