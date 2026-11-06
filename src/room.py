@@ -696,28 +696,32 @@ class VirtualRoom:
         ry2 = ry1 + box_h
         return rx1, ry1, rx2, ry2
 
-    def clamp_position(self, x, y, top_down_mode=False, w=1280, h=720, ground_offset_y=0.0):
+    def clamp_position(self, x, y, top_down_mode=False, w=1280, h=720, ground_offset_y=0.0, margin_u=0.05, margin_v=0.05):
         """
         Clamps furniture position to valid room floor boundaries in both
-        2D CAD Plan mode (rectangle) and 3D Isometric Studio mode (3D floor diamond).
+        2D CAD Plan mode (rectangle) and 3D Isometric Studio mode (3D floor diamond),
+        respecting the item's orientation-dependent wall margins.
         """
         if top_down_mode:
             rx1, ry1, rx2, ry2 = self.get_2d_room_bounds(w, h)
-            pad = 28
+            pad_x = max(22, int(margin_u * (rx2 - rx1)))
+            pad_y = max(22, int(margin_v * (ry2 - ry1)))
             return (
-                float(max(rx1 + pad, min(rx2 - pad, x))),
-                float(max(ry1 + pad, min(ry2 - pad, y)))
+                float(max(rx1 + pad_x, min(rx2 - pad_x, x))),
+                float(max(ry1 + pad_y, min(ry2 - pad_y, y)))
             )
 
         # Convert ground contact point to 3D normalized floor coordinates (u, v) and clamp within room walls
         gy = float(y) + float(ground_offset_y)
         u, v = self.screen_to_room_uv(x, gy, top_down_mode=False, w=w, h=h)
-        u_clamped = max(-0.45, min(0.45, u))
-        v_clamped = max(-0.45, min(0.45, v))
+        max_u = max(0.32, 0.49 - float(margin_u))
+        max_v = max(0.32, 0.49 - float(margin_v))
+        u_clamped = max(-0.46, min(max_u, u))
+        v_clamped = max(-max_v, min(0.46, v))
         sx, sy_ground = self.room_uv_to_screen(u_clamped, v_clamped, top_down_mode=False, w=w, h=h)
         sy = sy_ground - float(ground_offset_y)
 
         return (
-            float(max(120.0, min(w - 120.0, sx))),
-            float(max(165.0, min(h - 60.0, sy)))
+            float(max(115.0, min(w - 115.0, sx))),
+            float(max(160.0, min(h - 55.0, sy)))
         )

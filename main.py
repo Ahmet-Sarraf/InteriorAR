@@ -34,16 +34,71 @@ WALL_ALIGNABLE_KEYWORDS = (
 )
 
 
+# The 4 orthogonal room wall orientations in 3D studio space:
+# 215° (Back to Left Wall / Parallel to Right Wall)
+# 125° (Parallel to Left Wall / Back to Right Wall)
+# 305° (Parallel to Left Wall reversed / Facing Right Wall)
+#  35° (Facing Left Wall / Parallel to Right Wall reversed)
+ROOM_WALL_ANGLES = (35.0, 125.0, 215.0, 305.0)
+
+
+def get_nearest_wall_angle(curr_angle):
+    """
+    Finds the closest orthogonal wall-aligned orientation (35°, 125°, 215°, 305°)
+    to `curr_angle` so furniture straightens to match the wall in the orientation
+    the user intended (horizontal OR vertical), rather than forcing a single angle.
+    """
+    best_angle = float(curr_angle)
+    best_dist = 999.0
+    # +0.5 deg forward bias ensures a 45° step (e.g. R key) always advances to the next wall angle
+    probe = (float(curr_angle) + 0.5) % 360.0
+    for wa in ROOM_WALL_ANGLES:
+        diff = ((wa - probe + 180.0) % 360.0) - 180.0
+        if abs(diff) < best_dist:
+            best_dist = abs(diff)
+            best_angle = wa
+    return best_angle
+
+
+def get_item_wall_margins_uv(item, room):
+    """
+    Computes orientation-aware half-extents (margin_u, margin_v) in normalized room coordinates
+    so a horizontal bed can sit flush against the wall with its narrow side, while a vertical
+    bed stops when its headboard touches the wall.
+    """
+    if item is None or room is None or not hasattr(item.model, "dimensions"):
+        return 0.05, 0.05
+    dx, _, dz = item.model.dimensions
+    # Angle relative to the room's 215° coordinate axes
+    rel_rad = np.radians(float(item.rotation_y) - 215.0)
+    cos_r = abs(float(np.cos(rel_rad)))
+    sin_r = abs(float(np.sin(rel_rad)))
+
+    # Model half-extents along room X (u) and room Z (v)
+    ext_x_px = 0.42 * item.scale * (dx * cos_r + dz * sin_r)
+    ext_z_px = 0.42 * item.scale * (dx * sin_r + dz * cos_r)
+
+    sz = room.current_size
+    room_w_px = float(sz["w"]) * float(sz["scale"])
+    room_d_px = float(sz["d"]) * float(sz["scale"])
+
+    margin_u = max(0.03, min(0.14, ext_x_px / max(1.0, room_w_px)))
+    margin_v = max(0.03, min(0.14, ext_z_px / max(1.0, room_d_px)))
+    return margin_u, margin_v
+
+
 def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down_mode=False, room=None):
     """
-    Computes gentle magnetic alignment laser guides against nearby furniture items
-    and room walls while clamping within valid room bounds.
-    Never overrides the user's chosen furniture rotation angle.
+    Computes magnetic alignment laser guides against nearby furniture items
+    and straightens wall-adjacent furniture to the nearest wall-compatible angle
+    (horizontal OR vertical depending on how the user angled it).
     """
     ground_off = held_item.get_ground_offset_y(top_down_mode=top_down_mode) if held_item is not None else 0.0
+    margin_u, margin_v = get_item_wall_margins_uv(held_item, room)
     if room is not None:
         raw_x, raw_y = room.clamp_position(
-            raw_x, raw_y, top_down_mode=top_down_mode, w=w, h=h, ground_offset_y=ground_off
+            raw_x, raw_y, top_down_mode=top_down_mode, w=w, h=h,
+            ground_offset_y=ground_off, margin_u=margin_u, margin_v=margin_v
         )
 
     snap_thresh = 6.0
@@ -51,7 +106,7 @@ def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down
     snapped_y = float(raw_y)
     guides = []
 
-    # 1. Check alignment with nearby non-rug furniture items (avoid snapping to rugs or far-away items)
+    # 1. Check alignment with nearby non-rug furniture items
     best_dx = snap_thresh + 1.0
     best_dy = snap_thresh + 1.0
     snap_target_x = None
@@ -78,14 +133,37 @@ def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down
             snapped_y = oy
             snap_target_y = (ox, oy, "HİZALI Y", False)
 
-    # 2. Subtle Wall Parallel Guide (visual guide only + micro-snap within 0.012, NEVER overrides rotation!)
-    if room is not None and held_item is not None:
+    # 2. Smart Wall-Adaptive Straightening (snaps angle to nearest 90° wall orientation: yatay or dikey!)
+    if room is not None and held_item is not None and not held_item.is_floor_item:
         u, v = room.screen_to_room_uv(
             snapped_x, snapped_y + ground_off, top_down_mode=top_down_mode, w=w, h=h
         )
+        wall_v_limit = -(0.49 - margin_v)
+        wall_u_limit = (0.49 - margin_u)
 
-        # Back / Left Window Wall proximity guide (no forced rotation, no wide jump)
-        if -0.44 <= v <= -0.39:
+        near_left_wall = (v <= wall_v_limit + 0.055)
+        near_right_wall = (u >= wall_u_limit - 0.055)
+
+        if near_left_wall or near_right_wall:
+            target_rot = get_nearest_wall_angle(held_item.rotation_y)
+            rot_diff = ((target_rot - held_item.rotation_y + 180.0) % 360.0) - 180.0
+            if abs(rot_diff) <= 2.5:
+                held_item.rotation_y = target_rot
+            else:
+                held_item.rotation_y = (held_item.rotation_y + 0.42 * rot_diff) % 360.0
+
+            # Recompute margins with straightened angle so item sits flush against the wall
+            margin_u, margin_v = get_item_wall_margins_uv(held_item, room)
+            snapped_x, snapped_y = room.clamp_position(
+                snapped_x, snapped_y, top_down_mode=top_down_mode, w=w, h=h,
+                ground_offset_y=ground_off, margin_u=margin_u, margin_v=margin_v
+            )
+            u, v = room.screen_to_room_uv(
+                snapped_x, snapped_y + ground_off, top_down_mode=top_down_mode, w=w, h=h
+            )
+
+        if near_left_wall:
+            orient_lbl = "YATAY" if int(round(target_rot)) in (125, 305) else "DİKEY"
             p1 = room.room_uv_to_screen(-0.44, v, top_down_mode=top_down_mode, w=w, h=h)
             p2 = room.room_uv_to_screen(0.44, v, top_down_mode=top_down_mode, w=w, h=h)
             guides.append({
@@ -93,11 +171,11 @@ def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down
                 "from": p1,
                 "to": p2,
                 "is_center": True,
-                "label": "SOL DUVAR KENARI"
+                "label": f"SOL DUVAR ({orient_lbl} HİZALI)"
             })
 
-        # Right Door Wall proximity guide (no forced rotation, no wide jump)
-        if 0.39 <= u <= 0.44:
+        if near_right_wall:
+            orient_lbl = "YATAY" if int(round(target_rot)) in (35, 215) else "DİKEY"
             p1 = room.room_uv_to_screen(u, -0.44, top_down_mode=top_down_mode, w=w, h=h)
             p2 = room.room_uv_to_screen(u, 0.44, top_down_mode=top_down_mode, w=w, h=h)
             guides.append({
@@ -105,7 +183,7 @@ def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down
                 "from": p1,
                 "to": p2,
                 "is_center": True,
-                "label": "SAĞ DUVAR KENARI"
+                "label": f"SAĞ DUVAR ({orient_lbl} HİZALI)"
             })
 
     # 3. Check alignment with room center crosshair if close to center
