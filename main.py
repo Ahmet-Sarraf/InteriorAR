@@ -36,8 +36,9 @@ WALL_ALIGNABLE_KEYWORDS = (
 
 def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down_mode=False, room=None):
     """
-    Computes magnetic snapping, 3D/2D auto wall-snap & auto-rotation, and alignment laser guides
-    against other scene items, room walls, and room center axes, while clamping within valid room bounds.
+    Computes gentle magnetic alignment laser guides against nearby furniture items
+    and room walls while clamping within valid room bounds.
+    Never overrides the user's chosen furniture rotation angle.
     """
     ground_off = held_item.get_ground_offset_y(top_down_mode=top_down_mode) if held_item is not None else 0.0
     if room is not None:
@@ -45,21 +46,25 @@ def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down
             raw_x, raw_y, top_down_mode=top_down_mode, w=w, h=h, ground_offset_y=ground_off
         )
 
-    snap_thresh = 10.0
+    snap_thresh = 6.0
     snapped_x = float(raw_x)
     snapped_y = float(raw_y)
     guides = []
 
-    # 1. Check alignment with other placed furniture items
+    # 1. Check alignment with nearby non-rug furniture items (avoid snapping to rugs or far-away items)
     best_dx = snap_thresh + 1.0
     best_dy = snap_thresh + 1.0
     snap_target_x = None
     snap_target_y = None
 
     for other in scene_items:
-        if other is held_item:
+        if other is held_item or other.is_floor_item:
             continue
         ox, oy = float(other.pos[0]), float(other.pos[1])
+        dist = float(np.hypot(raw_x - ox, raw_y - oy))
+        if dist > 280.0:
+            continue
+
         dx = abs(raw_x - ox)
         dy = abs(raw_y - oy)
 
@@ -73,57 +78,46 @@ def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down
             snapped_y = oy
             snap_target_y = (ox, oy, "HİZALI Y", False)
 
-    # 2. Check 3D & 2D Wall Snap + Auto-Rotate for wall-backed furniture
+    # 2. Subtle Wall Parallel Guide (visual guide only + micro-snap within 0.012, NEVER overrides rotation!)
     if room is not None and held_item is not None:
         u, v = room.screen_to_room_uv(
             snapped_x, snapped_y + ground_off, top_down_mode=top_down_mode, w=w, h=h
         )
-        is_wall_alignable = any(k in held_item.asset_id for k in WALL_ALIGNABLE_KEYWORDS)
 
-        # Back / Left Window Wall (v near -0.39)
-        if -0.46 <= v <= -0.34:
-            v = -0.39
-            sx_w, sy_w = room.room_uv_to_screen(u, v, top_down_mode=top_down_mode, w=w, h=h)
-            snapped_x, snapped_y = sx_w, sy_w - ground_off
-            p1 = room.room_uv_to_screen(-0.43, -0.39, top_down_mode=top_down_mode, w=w, h=h)
-            p2 = room.room_uv_to_screen(0.43, -0.39, top_down_mode=top_down_mode, w=w, h=h)
+        # Back / Left Window Wall proximity guide (no forced rotation, no wide jump)
+        if -0.44 <= v <= -0.39:
+            p1 = room.room_uv_to_screen(-0.44, v, top_down_mode=top_down_mode, w=w, h=h)
+            p2 = room.room_uv_to_screen(0.44, v, top_down_mode=top_down_mode, w=w, h=h)
             guides.append({
                 "type": "wall_3d",
                 "from": p1,
                 "to": p2,
                 "is_center": True,
-                "label": "SOL DUVAR HİZALI"
+                "label": "SOL DUVAR KENARI"
             })
-            if is_wall_alignable:
-                held_item.rotation_y = 215.0
 
-        # Right Door Wall (u near +0.39)
-        elif 0.34 <= u <= 0.46:
-            u = 0.39
-            sx_w, sy_w = room.room_uv_to_screen(u, v, top_down_mode=top_down_mode, w=w, h=h)
-            snapped_x, snapped_y = sx_w, sy_w - ground_off
-            p1 = room.room_uv_to_screen(0.39, -0.43, top_down_mode=top_down_mode, w=w, h=h)
-            p2 = room.room_uv_to_screen(0.39, 0.43, top_down_mode=top_down_mode, w=w, h=h)
+        # Right Door Wall proximity guide (no forced rotation, no wide jump)
+        if 0.39 <= u <= 0.44:
+            p1 = room.room_uv_to_screen(u, -0.44, top_down_mode=top_down_mode, w=w, h=h)
+            p2 = room.room_uv_to_screen(u, 0.44, top_down_mode=top_down_mode, w=w, h=h)
             guides.append({
                 "type": "wall_3d",
                 "from": p1,
                 "to": p2,
                 "is_center": True,
-                "label": "SAĞ DUVAR HİZALI"
+                "label": "SAĞ DUVAR KENARI"
             })
-            if is_wall_alignable:
-                held_item.rotation_y = 125.0
 
-    # 3. Check alignment with room center crosshair if not already snapped to an item
+    # 3. Check alignment with room center crosshair if close to center
     center_x, center_y = float(w // 2), float(int(h * 0.68))
     if room is not None:
         center_x, center_y = room.room_uv_to_screen(0.0, 0.0, top_down_mode=top_down_mode, w=w, h=h)
 
-    if snap_target_x is None and abs(snapped_x - center_x) <= snap_thresh:
+    if snap_target_x is None and abs(snapped_x - center_x) <= snap_thresh and abs(snapped_y - center_y) <= 180.0:
         snapped_x = center_x
         snap_target_x = (center_x, center_y, "MERKEZ X", True)
 
-    if snap_target_y is None and abs(snapped_y - center_y) <= snap_thresh:
+    if snap_target_y is None and abs(snapped_y - center_y) <= snap_thresh and abs(snapped_x - center_x) <= 180.0:
         snapped_y = center_y
         snap_target_y = (center_x, center_y, "MERKEZ Y", True)
 
@@ -486,6 +480,12 @@ def main():
                     if now_f - hist_t >= restore_secs:
                         left_locked_item.scale = hist_scale
                         left_locked_item.rotation_y = hist_rot
+                        break
+                # Gentle cardinal wall-angle snap (±6 deg around 35, 125, 215, 305) so manual rotation aligns cleanly
+                for cardinal in (35.0, 125.0, 215.0, 305.0):
+                    diff = ((left_locked_item.rotation_y - cardinal + 180.0) % 360.0) - 180.0
+                    if abs(diff) <= 6.0:
+                        left_locked_item.rotation_y = cardinal
                         break
                 deg_now = int(left_locked_item.rotation_y) % 360
                 pct_now = int((left_locked_item.scale / 135.0) * 100)

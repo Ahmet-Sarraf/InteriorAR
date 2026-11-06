@@ -311,16 +311,28 @@ class FurnitureItem:
         cx, cy = float(self.pos[0]), float(self.pos[1])
         return (cx - eff_w, cy - eff_d, cx + eff_w, cy + eff_d)
 
-    def overlaps_with(self, other, shrink=0.72):
+    def overlaps_with(self, other, shrink=0.56):
         """
         Checks if this furniture item's ground footprint physically collides with `other`.
-        Rugs, tabletop items, wall items, and ceiling items do not trigger solid floor collision.
+        Rugs, tabletop items, wall items, ceiling items, and natural furniture pairings
+        (e.g., chair under desk/table, nightstand next to bed) do not trigger false collision warnings.
         """
         if other is self:
             return False
         if self.is_floor_item or other.is_floor_item:
             return False
         if self.render_layer != other.render_layer:
+            return False
+
+        pair_ids = (self.asset_id, other.asset_id)
+        # Allow chairs/stools to tuck under desks/tables/bars without collision alarm
+        if any("chair" in x or "stool" in x for x in pair_ids) and any("desk" in x or "table" in x or "bar" in x for x in pair_ids):
+            return False
+        # Allow nightstands/bedside cabinets right next to beds
+        if any("cabinetbed" in x or "sidetable" in x for x in pair_ids) and any("bed" in x for x in pair_ids):
+            return False
+        # Allow ottomans right next to sofas/lounge chairs
+        if any("ottoman" in x for x in pair_ids) and any("sofa" in x or "lounge" in x for x in pair_ids):
             return False
 
         ax1, ay1, ax2, ay2 = self.get_footprint_rect()
@@ -357,8 +369,12 @@ class FurnitureItem:
         plan_blend = max(0.0, min(1.0, (89.0 - self.rotation_x) / 73.0))
         eff_elev_y = float(self.elevation_px) * plan_blend
 
+        # In 3D Studio, room walls are at 215 deg yaw; in 2D CAD Blueprint, room walls are axis-aligned (180 deg).
+        # Smoothly un-rotate the 35 deg isometric room offset when transitioning to 2D Top-Down Plan!
+        eff_yaw_deg = self.rotation_y - (1.0 - plan_blend) * 35.0
+
         # Rotation matrices
-        rad_y = np.radians(self.rotation_y)
+        rad_y = np.radians(eff_yaw_deg)
         rad_x = np.radians(self.rotation_x)
 
         # Ry (yaw)
