@@ -3,12 +3,14 @@ Virtual Room Module
 Renders an authentic, photorealistic 3D Architectural Cutaway Room Box (Diorama)
 with true 3D perspective projection matching the furniture camera matrix.
 Includes 3D walls with visible wall thickness, 3D floor pedestal/slab, recessed 3D window
-with sunlight spill, 3D baseboards (süpürgelik), corner ambient occlusion, and 2D CAD blueprints.
+with sunlight spill, 3D baseboards (süpürgelik), corner ambient occlusion, 2D CAD blueprints,
+bijective 3D <-> 2D coordinate mapping, 3D floor polygon clamping, and Live AR floor calibration.
 """
 
 import math
 import cv2
 import numpy as np
+from src.text_renderer import put_text
 
 
 class VirtualRoom:
@@ -17,7 +19,7 @@ class VirtualRoom:
     FLOOR_MATERIALS = [
         {
             "id": "oak",
-            "name": "Acik Mese Parke",
+            "name": "Açık Meşe Parke",
             "base_bgr": (155, 190, 215),
             "joint_bgr": (125, 160, 185),
             "type": "parquet"
@@ -31,7 +33,7 @@ class VirtualRoom:
         },
         {
             "id": "marble",
-            "name": "Italyan Mermeri",
+            "name": "İtalyan Mermeri",
             "base_bgr": (225, 230, 235),
             "joint_bgr": (185, 195, 205),
             "type": "tiles"
@@ -55,21 +57,21 @@ class VirtualRoom:
     WALL_COLORS = [
         {
             "id": "ivory",
-            "name": "Sicak Fildisi",
+            "name": "Sıcak Fildişi",
             "left_bgr": (195, 205, 215),
             "right_bgr": (170, 180, 190),
             "top_bgr": (210, 220, 230)
         },
         {
             "id": "sage",
-            "name": "Adacayi Yesili",
+            "name": "Adaçayı Yeşili",
             "left_bgr": (145, 168, 148),
             "right_bgr": (122, 142, 125),
             "top_bgr": (160, 182, 162)
         },
         {
             "id": "warm_grey",
-            "name": "Iskandinav Gri",
+            "name": "İskandinav Gri",
             "left_bgr": (160, 165, 175),
             "right_bgr": (138, 142, 150),
             "top_bgr": (175, 180, 190)
@@ -93,7 +95,7 @@ class VirtualRoom:
         },
         {
             "id": "genis",
-            "name": "Genis Acik Plan (8.0m x 6.5m)",
+            "name": "Geniş Açık Plan (8.0m x 6.5m)",
             "w": 6.3, "d": 6.0, "h": 2.25,
             "scale": 130.0, "cx": 640, "cy": 515,
             "w_m": 8.0, "d_m": 6.5
@@ -113,6 +115,10 @@ class VirtualRoom:
         self.size_idx = size_idx % len(self.ROOM_SIZES)
         self._cached_studio = None
         self._cached_blueprint = None
+
+        # Live AR Camera floor calibration parameters
+        self.ar_pitch = 16.0
+        self.ar_cy_offset = 0.0
 
     @property
     def current_floor(self):
@@ -140,6 +146,11 @@ class VirtualRoom:
         self.size_idx = (self.size_idx + 1) % len(self.ROOM_SIZES)
         self.invalidate_cache()
         return self.current_size
+
+    def adjust_ar_calibration(self, d_pitch=0.0, d_cy=0.0):
+        """Adjusts Live AR floor grid tilt (pitch) and vertical screen height."""
+        self.ar_pitch = max(8.0, min(38.0, self.ar_pitch + d_pitch))
+        self.ar_cy_offset = max(-140.0, min(140.0, self.ar_cy_offset + d_cy))
 
     def invalidate_cache(self):
         self._cached_studio = None
@@ -182,6 +193,102 @@ class VirtualRoom:
         if self._cached_blueprint is None:
             self._cached_blueprint = self.create_cad_blueprint(w, h)
         return self._cached_blueprint
+
+    # -------------------------------------------------------------------------
+    # BIJECTIVE 3D <-> 2D ROOM COORDINATE SYSTEM (u, v in [-0.5, +0.5])
+    # u = -0.5 (Left open edge)  --> u = +0.5 (Right Door Wall, X = -W/2)
+    # v = -0.5 (Back Window Wall, Z = +D/2) --> v = +0.5 (Front open edge)
+    # -------------------------------------------------------------------------
+    def screen_to_room_uv(self, sx, sy, top_down_mode=False, w=1280, h=720):
+        """Converts screen pixel (sx, sy) into normalized room coordinates (u, v)."""
+        if top_down_mode:
+            rx1, ry1, rx2, ry2 = self.get_2d_room_bounds(w, h)
+            bw = max(1.0, float(rx2 - rx1))
+            bh = max(1.0, float(ry2 - ry1))
+            cx_2d = 0.5 * (rx1 + rx2)
+            cy_2d = 0.5 * (ry1 + ry2)
+            u = (float(sx) - cx_2d) / bw
+            v = (float(sy) - cy_2d) / bh
+            return float(u), float(v)
+
+        size_info = self.current_size
+        W = float(size_info["w"])
+        D = float(size_info["d"])
+        scale = float(size_info["scale"])
+        cx = float(size_info["cx"])
+        cy = float(size_info["cy"])
+
+        yaw_rad = math.radians(215.0)
+        pitch_rad = math.radians(16.0)
+        cos_y, sin_y = math.cos(yaw_rad), math.sin(yaw_rad)
+        sin_x = max(1e-4, math.sin(pitch_rad))
+
+        rx_norm = (float(sx) - cx) / scale
+        ry_norm = -(float(sy) - cy) / scale
+        rz_norm = -ry_norm / sin_x
+
+        x_3d = cos_y * rx_norm - sin_y * rz_norm
+        z_3d = sin_y * rx_norm + cos_y * rz_norm
+
+        u = -x_3d / W
+        v = -z_3d / D
+        return float(u), float(v)
+
+    def room_uv_to_screen(self, u, v, top_down_mode=False, w=1280, h=720):
+        """Projects normalized room coordinates (u, v) to screen pixel (sx, sy)."""
+        if top_down_mode:
+            rx1, ry1, rx2, ry2 = self.get_2d_room_bounds(w, h)
+            bw = float(rx2 - rx1)
+            bh = float(ry2 - ry1)
+            cx_2d = 0.5 * (rx1 + rx2)
+            cy_2d = 0.5 * (ry1 + ry2)
+            sx = cx_2d + float(u) * bw
+            sy = cy_2d + float(v) * bh
+            return float(sx), float(sy)
+
+        size_info = self.current_size
+        W = float(size_info["w"])
+        D = float(size_info["d"])
+        scale = float(size_info["scale"])
+        cx = float(size_info["cx"])
+        cy = float(size_info["cy"])
+
+        x_3d = -float(u) * W
+        z_3d = -float(v) * D
+
+        yaw_rad = math.radians(215.0)
+        pitch_rad = math.radians(16.0)
+        cos_y, sin_y = math.cos(yaw_rad), math.sin(yaw_rad)
+        sin_x = math.sin(pitch_rad)
+
+        rx_norm = cos_y * x_3d + sin_y * z_3d
+        rz_norm = -sin_y * x_3d + cos_y * z_3d
+        ry_norm = -sin_x * rz_norm
+
+        sx = cx + rx_norm * scale
+        sy = cy - ry_norm * scale
+        return float(sx), float(sy)
+
+    def convert_scene_positions(self, scene_items, from_top_down, to_top_down, w=1280, h=720):
+        """
+        Converts all furniture positions in `scene_items` when toggling between
+        3D Isometric Studio and 2D Floor Plan using each item's floor contact point,
+        so every item stays at its exact physical room spot without drift.
+        """
+        if from_top_down == to_top_down:
+            return
+        for it in scene_items:
+            off_from = it.get_ground_offset_y(top_down_mode=from_top_down)
+            off_to = it.get_ground_offset_y(top_down_mode=to_top_down)
+            gx_in = float(it.pos[0])
+            gy_in = float(it.pos[1]) + off_from
+
+            u, v = self.screen_to_room_uv(gx_in, gy_in, top_down_mode=from_top_down, w=w, h=h)
+            u = max(-0.46, min(0.46, u))
+            v = max(-0.46, min(0.46, v))
+            gx_out, gy_out = self.room_uv_to_screen(u, v, top_down_mode=to_top_down, w=w, h=h)
+            it.pos[0] = float(gx_out)
+            it.pos[1] = float(gy_out - off_to)
 
     def create_isometric_studio(self, w=1280, h=720):
         """
@@ -227,7 +334,6 @@ class VirtualRoom:
             return np.column_stack([sx, sy]).astype(np.int32)
 
         # 3. Compute 3D Room Box Geometry
-        # Floor surface corners (Y=0)
         pts_floor = prj([
             [-W/2, 0,  D/2],   # back corner
             [ W/2, 0,  D/2],   # left corner
@@ -235,7 +341,6 @@ class VirtualRoom:
             [-W/2, 0, -D/2],   # right corner
         ])
 
-        # Left Wall inner face (X = W/2)
         pts_left_wall = prj([
             [ W/2, 0,  D/2],
             [-W/2, 0,  D/2],
@@ -243,7 +348,6 @@ class VirtualRoom:
             [ W/2, H,  D/2],
         ])
 
-        # Right Wall inner face (Z = -D/2)
         pts_right_wall = prj([
             [-W/2, 0,  D/2],
             [-W/2, 0, -D/2],
@@ -251,7 +355,6 @@ class VirtualRoom:
             [-W/2, H,  D/2],
         ])
 
-        # Wall Tops (physical 3D thickness)
         pts_top_left = prj([
             [ W/2,     H, D/2],
             [-W/2,     H, D/2],
@@ -266,7 +369,6 @@ class VirtualRoom:
             [-W/2 - T, H,  D/2 + T],
         ])
 
-        # 3D Floor Slab / Pedestal drop faces (from Y=0 down to Y=-B)
         pts_slab_left = prj([
             [ W/2,  0,  D/2],
             [ W/2,  0, -D/2],
@@ -284,7 +386,7 @@ class VirtualRoom:
         wall_info = self.current_wall
         floor_info = self.current_floor
 
-        # 4. Render 3D Floor Pedestal Slab (Dark architectural base)
+        # 4. Render 3D Floor Pedestal Slab
         cv2.fillPoly(canvas, [pts_slab_left], (36, 40, 50), lineType=cv2.LINE_AA)
         cv2.fillPoly(canvas, [pts_slab_right], (28, 31, 40), lineType=cv2.LINE_AA)
         cv2.polylines(canvas, [pts_slab_left], True, (50, 54, 66), 1, lineType=cv2.LINE_AA)
@@ -306,7 +408,6 @@ class VirtualRoom:
         f_type = floor_info.get("type", "parquet")
 
         if f_type == "parquet":
-            # Longitudinal planks along Z with cross joints
             z_steps = 18
             for zi in np.linspace(-D/2, D/2, z_steps):
                 p1 = prj([[-W/2, 0, zi]])[0]
@@ -320,7 +421,6 @@ class VirtualRoom:
                 cv2.line(canvas, tuple(p1), tuple(p2), joint_col, 1, lineType=cv2.LINE_AA)
 
         elif f_type == "tiles":
-            # Elegant square marble tiles
             tile_steps = 9
             for zi in np.linspace(-D/2, D/2, tile_steps):
                 p1 = prj([[-W/2, 0, zi]])[0]
@@ -332,7 +432,6 @@ class VirtualRoom:
                 cv2.line(canvas, tuple(p1), tuple(p2), joint_col, 1, lineType=cv2.LINE_AA)
 
         elif f_type in ("slabs", "grid"):
-            # Clean architectural slabs / grid
             grid_steps = 11
             for zi in np.linspace(-D/2, D/2, grid_steps):
                 p1 = prj([[-W/2, 0, zi]])[0]
@@ -395,7 +494,6 @@ class VirtualRoom:
         cv2.fillPoly(canvas, [pts_win_jam_r], (95, 102, 115), lineType=cv2.LINE_AA)
         cv2.fillPoly(canvas, [pts_win_glass], (218, 202, 168), lineType=cv2.LINE_AA)
 
-        # Glass reflection highlight & vertical window mullion
         pts_glare = prj([
             [wx1 - 0.12, wy1 + 0.08, D/2 + w_depth],
             [wx1 - 0.48, wy1 + 0.08, D/2 + w_depth],
@@ -447,21 +545,19 @@ class VirtualRoom:
         # 13. Corner Seam & Ambient Occlusion Shading
         p_corner_bot = pts_floor[0]
         p_corner_top = pts_left_wall[2]
-        # Soft shadow gradient near corner
         cv2.line(canvas, tuple(p_corner_bot), tuple(p_corner_top), (30, 34, 44), 3, lineType=cv2.LINE_AA)
         cv2.line(canvas, tuple(p_corner_bot), tuple(p_corner_top), (15, 18, 25), 1, lineType=cv2.LINE_AA)
 
-        # Architectural contour outlines
         for p in [pts_floor, pts_left_wall, pts_right_wall, pts_top_left, pts_top_right]:
             cv2.polylines(canvas, [p], True, (42, 46, 56), 1, lineType=cv2.LINE_AA)
 
-        # Floor center anchor crosshair (subtle cyan/gold)
+        # Floor center anchor crosshair
         p_anchor = prj([[0, 0, 0]])[0]
         cv2.drawMarker(canvas, tuple(p_anchor), (0, 220, 255), cv2.MARKER_CROSS, 18, 1, cv2.LINE_AA)
 
         # Architectural stamp watermark
-        stamp = f"3B SANAL ODA: {size_info['name']} | {floor_info['name']} | {wall_info['name']}"
-        cv2.putText(canvas, stamp, (24, h - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (140, 150, 168), 1, cv2.LINE_AA)
+        stamp = f"3B SANAL ODA: {size_info['name']}  |  {floor_info['name']}  |  {wall_info['name']}"
+        put_text(canvas, stamp, (24, h - 18), 0.40, (140, 150, 168), 1)
 
         return canvas
 
@@ -486,16 +582,8 @@ class VirtualRoom:
         for y in range(0, h, 100):
             cv2.line(canvas, (0, y), (w, y), major_col, 1)
 
+        rx1, ry1, rx2, ry2 = self.get_2d_room_bounds(w, h)
         size_info = self.current_size
-        # Scaled 2D room box matching enlarged room
-        scale_ratio = size_info["w"] / 5.6
-        box_w = int(740 * scale_ratio)
-        box_h = int(510 * (size_info["d"] / 5.4))
-
-        rx1 = (w - box_w) // 2
-        rx2 = rx1 + box_w
-        ry1 = 152
-        ry2 = ry1 + box_h
 
         # Outer walls
         cv2.rectangle(canvas, (rx1, ry1), (rx2, ry2), (160, 135, 95), 3, cv2.LINE_AA)
@@ -504,14 +592,10 @@ class VirtualRoom:
         # Door opening on right wall with swing arc
         door_h = 65
         door_y = ry2 - 100
-        # Cut wall
         cv2.line(canvas, (rx2, door_y), (rx2, door_y + door_h), (36, 26, 18), 6)
-        # Door leaf
         cv2.line(canvas, (rx2, door_y), (rx2 - door_h, door_y), (190, 160, 110), 2, cv2.LINE_AA)
-        # Door swing arc
         cv2.ellipse(canvas, (rx2, door_y), (door_h, door_h), 0, 180, 270, (140, 115, 80), 1, cv2.LINE_AA)
-        cv2.putText(canvas, "KAPI (90cm)", (rx2 + 15, door_y + 35),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.36, (170, 150, 110), 1, cv2.LINE_AA)
+        put_text(canvas, "KAPI (90cm)", (rx2 + 15, door_y + 35), 0.36, (170, 150, 110), 1)
 
         # Architectural window marker on top wall (140cm)
         win_w = 135
@@ -520,16 +604,13 @@ class VirtualRoom:
         cv2.line(canvas, (wx1, ry1), (wx2, ry1), (36, 26, 18), 6)
         cv2.rectangle(canvas, (wx1, ry1 - 4), (wx2, ry1 + 4), (210, 225, 240), 1, cv2.LINE_AA)
         cv2.line(canvas, (wx1, ry1), (wx2, ry1), (120, 210, 245), 2, cv2.LINE_AA)
-        cv2.putText(canvas, "PENCERE (140cm)", (wx1 + 12, ry1 + 18),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.34, (140, 200, 230), 1, cv2.LINE_AA)
+        put_text(canvas, "PENCERE (140cm)", (wx1 + 12, ry1 + 18), 0.34, (140, 200, 230), 1)
 
         # Dimension labels
         dim_w_lbl = f"{size_info['w_m']}m"
         dim_d_lbl = f"{size_info['d_m']}m"
-        cv2.putText(canvas, f"ODA GENISLIGI: {dim_w_lbl}", ((rx1 + rx2) // 2 - 65, ry1 - 22),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (190, 170, 125), 1, cv2.LINE_AA)
-        cv2.putText(canvas, dim_d_lbl, (rx2 + 16, (ry1 + ry2) // 2),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (190, 170, 125), 1, cv2.LINE_AA)
+        put_text(canvas, f"ODA GENİŞLİĞİ: {dim_w_lbl}", ((rx1 + rx2) // 2 - 65, ry1 - 14), 0.42, (190, 170, 125), 1)
+        put_text(canvas, dim_d_lbl, (rx2 + 16, (ry1 + ry2) // 2), 0.42, (190, 170, 125), 1)
 
         # Center axes
         cx_bp, cy_bp = (rx1 + rx2) // 2, (ry1 + ry2) // 2
@@ -539,22 +620,23 @@ class VirtualRoom:
 
         # Room info badge
         area = round(size_info['w_m'] * size_info['d_m'], 1)
-        stamp = f"KAT PLANI: {size_info['name']} | Alan: {area} m2"
-        cv2.putText(canvas, stamp, (24, h - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (175, 155, 115), 1, cv2.LINE_AA)
+        stamp = f"2B KAT PLANI: {size_info['name']}  |  Alan: {area} m²"
+        put_text(canvas, stamp, (24, h - 18), 0.42, (175, 155, 115), 1)
 
         return canvas
 
     def decorate_ar_camera_frame(self, raw_frame):
         """
-        Overlays a subtle, perspective-correct 3D spatial AR floor grid and room boundary
+        Overlays a perspective-correct 3D spatial AR floor grid and room boundary
         onto the live webcam feed for Real-Room Augmented Reality placement.
+        Supports interactive tilt/height calibration via `[` and `]`.
         """
         canvas = raw_frame.copy()
         h, w = canvas.shape[:2]
         overlay = canvas.copy()
 
         yaw = 215.0
-        pitch = 16.0
+        pitch = self.ar_pitch
         ry, rx = math.radians(yaw), math.radians(pitch)
         cos_y, sin_y = math.cos(ry), math.sin(ry)
         cos_x, sin_x = math.cos(rx), math.sin(rx)
@@ -565,7 +647,8 @@ class VirtualRoom:
         size_info = self.current_size
         W, D = size_info["w"], size_info["d"]
         scale = size_info["scale"]
-        cx, cy = size_info["cx"], size_info["cy"]
+        cx = size_info["cx"]
+        cy = size_info["cy"] + self.ar_cy_offset
 
         def prj(pts_3d):
             pts = np.asarray(pts_3d, dtype=np.float32)
@@ -580,6 +663,7 @@ class VirtualRoom:
             [ W/2, 0, -D/2],
             [-W/2, 0, -D/2],
         ])
+        cv2.fillPoly(overlay, [pts_floor], (30, 50, 60), lineType=cv2.LINE_AA)
         cv2.polylines(overlay, [pts_floor], True, (0, 235, 255), 2, lineType=cv2.LINE_AA)
 
         grid_steps = 9
@@ -594,10 +678,10 @@ class VirtualRoom:
 
         p_anchor = prj([[0, 0, 0]])[0]
         cv2.drawMarker(overlay, tuple(p_anchor), (0, 255, 180), cv2.MARKER_CROSS, 22, 2, cv2.LINE_AA)
-        cv2.addWeighted(overlay, 0.32, canvas, 0.68, 0, canvas)
+        cv2.addWeighted(overlay, 0.28, canvas, 0.72, 0, canvas)
 
-        stamp = f"CANLI AR KAMERA MODU: {size_info['name']}"
-        cv2.putText(canvas, stamp, (24, h - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 240, 255), 1, cv2.LINE_AA)
+        stamp = f"CANLI AR KAMERA MODU: {size_info['name']}  |  Eğim: {int(self.ar_pitch)}° (Kalibrasyon: [ / ] tuşları)"
+        put_text(canvas, stamp, (24, h - 18), 0.40, (0, 240, 255), 1)
         return canvas
 
     def get_2d_room_bounds(self, w=1280, h=720):
@@ -612,8 +696,11 @@ class VirtualRoom:
         ry2 = ry1 + box_h
         return rx1, ry1, rx2, ry2
 
-    def clamp_position(self, x, y, top_down_mode=False, w=1280, h=720):
-        """Clamps furniture position to valid room/studio bounds so items never get lost under HUD."""
+    def clamp_position(self, x, y, top_down_mode=False, w=1280, h=720, ground_offset_y=0.0):
+        """
+        Clamps furniture position to valid room floor boundaries in both
+        2D CAD Plan mode (rectangle) and 3D Isometric Studio mode (3D floor diamond).
+        """
         if top_down_mode:
             rx1, ry1, rx2, ry2 = self.get_2d_room_bounds(w, h)
             pad = 28
@@ -621,7 +708,16 @@ class VirtualRoom:
                 float(max(rx1 + pad, min(rx2 - pad, x))),
                 float(max(ry1 + pad, min(ry2 - pad, y)))
             )
+
+        # Convert ground contact point to 3D normalized floor coordinates (u, v) and clamp within room walls
+        gy = float(y) + float(ground_offset_y)
+        u, v = self.screen_to_room_uv(x, gy, top_down_mode=False, w=w, h=h)
+        u_clamped = max(-0.45, min(0.45, u))
+        v_clamped = max(-0.45, min(0.45, v))
+        sx, sy_ground = self.room_uv_to_screen(u_clamped, v_clamped, top_down_mode=False, w=w, h=h)
+        sy = sy_ground - float(ground_offset_y)
+
         return (
-            float(max(130.0, min(w - 130.0, x))),
-            float(max(185.0, min(h - 65.0, y)))
+            float(max(120.0, min(w - 120.0, sx))),
+            float(max(165.0, min(h - 60.0, sy)))
         )
