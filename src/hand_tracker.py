@@ -127,11 +127,45 @@ class HandTracker:
         left_hand = None
 
         if len(parsed) >= 2:
-            parsed.sort(key=lambda item: item["palm"][0])
-            left_hand = parsed[0]["landmarks"]
-            right_hand = parsed[-1]["landmarks"]
-            self._prev_left_palm = parsed[0]["palm"]
-            self._prev_right_palm = parsed[-1]["palm"]
+            # Prefer temporal palm continuity when both hands were tracked in the previous frame
+            # so crossing hands never swap Right/Left roles mid-gesture.
+            assigned_two = False
+            h0, h1 = parsed[0], parsed[-1]
+            if len(parsed) == 2 and self._prev_left_palm is not None and self._prev_right_palm is not None:
+                d_normal = (
+                    float(np.hypot(h0["palm"][0] - self._prev_left_palm[0], h0["palm"][1] - self._prev_left_palm[1]))
+                    + float(np.hypot(h1["palm"][0] - self._prev_right_palm[0], h1["palm"][1] - self._prev_right_palm[1]))
+                )
+                d_swapped = (
+                    float(np.hypot(h1["palm"][0] - self._prev_left_palm[0], h1["palm"][1] - self._prev_left_palm[1]))
+                    + float(np.hypot(h0["palm"][0] - self._prev_right_palm[0], h0["palm"][1] - self._prev_right_palm[1]))
+                )
+                if min(d_normal, d_swapped) < 260.0 and abs(d_normal - d_swapped) > 25.0:
+                    if d_normal <= d_swapped:
+                        left_info, right_info = h0, h1
+                    else:
+                        left_info, right_info = h1, h0
+                    assigned_two = True
+
+            # Otherwise trust MediaPipe anatomical handedness if both labels are distinct and confident
+            if not assigned_two and len(parsed) == 2:
+                l0, l1 = h0["mp_label"], h1["mp_label"]
+                if l0 in ("LEFT", "RIGHT") and l1 in ("LEFT", "RIGHT") and l0 != l1:
+                    if min(h0["mp_score"], h1["mp_score"]) >= 0.65:
+                        left_info = h0 if l0 == "LEFT" else h1
+                        right_info = h1 if l0 == "LEFT" else h0
+                        assigned_two = True
+
+            # Fallback to horizontal screen order
+            if not assigned_two:
+                parsed.sort(key=lambda item: item["palm"][0])
+                left_info = parsed[0]
+                right_info = parsed[-1]
+
+            left_hand = left_info["landmarks"]
+            right_hand = right_info["landmarks"]
+            self._prev_left_palm = left_info["palm"]
+            self._prev_right_palm = right_info["palm"]
 
         elif len(parsed) == 1:
             h_info = parsed[0]

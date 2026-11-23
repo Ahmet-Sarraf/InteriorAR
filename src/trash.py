@@ -45,7 +45,6 @@ class TrashCan:
         x1, y1 = cx - hw, cy - hh
         x2, y2 = cx + hw, cy + hh
 
-        overlay = frame.copy()
         if is_hovered:
             bg_col = (25, 25, 195)       # Bright Crimson when hovered
             border_col = (90, 90, 255)
@@ -55,8 +54,14 @@ class TrashCan:
             border_col = (65, 65, 235)
             alpha = 0.84
 
-        cv2.rectangle(overlay, (x1, y1), (x2, y2), bg_col, -1, lineType=cv2.LINE_AA)
-        cv2.addWeighted(overlay, alpha, frame, 1.0 - alpha, 0, frame)
+        fh, fw = frame.shape[:2]
+        rx1, ry1 = max(0, x1), max(0, y1)
+        rx2, ry2 = min(fw, x2), min(fh, y2)
+        if rx2 > rx1 and ry2 > ry1:
+            roi = frame[ry1:ry2, rx1:rx2]
+            overlay_roi = np.empty_like(roi)
+            overlay_roi[:] = bg_col
+            cv2.addWeighted(overlay_roi, alpha, roi, 1.0 - alpha, 0, roi)
         cv2.rectangle(frame, (x1, y1), (x2, y2), border_col, 2 if is_hovered else 1, lineType=cv2.LINE_AA)
 
         # Draw compact trash bin icon on the left side of the capsule

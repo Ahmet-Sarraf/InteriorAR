@@ -167,6 +167,19 @@ class FurnitureDrawer:
 
         return None
 
+    @staticmethod
+    def _blend_rect(frame, x1, y1, x2, y2, bg_bgr, alpha):
+        """Alpha-blends a solid rectangle directly in-place on its clipped ROI without copying the full frame."""
+        fh, fw = frame.shape[:2]
+        rx1, ry1 = max(0, int(x1)), max(0, int(y1))
+        rx2, ry2 = min(fw, int(x2)), min(fh, int(y2))
+        if rx2 <= rx1 or ry2 <= ry1:
+            return
+        roi = frame[ry1:ry2, rx1:rx2]
+        fill = np.empty_like(roi)
+        fill[:] = bg_bgr
+        cv2.addWeighted(fill, alpha, roi, 1.0 - alpha, 0, roi)
+
     def draw(self, frame, cursor_pos=None):
         """Renders the drawer, category chips, pagination buttons, bottom tab, and cards."""
         target_h = float(self.max_height) if self.is_open else 0.0
@@ -179,10 +192,8 @@ class FurnitureDrawer:
         tab_y = int(self.h - self.current_height - tab_h)
 
         tab_hovered = self.check_tab_click(cursor_pos)
-        overlay = frame.copy()
         tab_bg = (35, 40, 50) if tab_hovered else (24, 26, 32)
-        cv2.rectangle(overlay, (tab_x, tab_y), (tab_x + tab_w, tab_y + tab_h), tab_bg, -1)
-        cv2.addWeighted(overlay, 0.9, frame, 0.1, 0, frame)
+        self._blend_rect(frame, tab_x, tab_y, tab_x + tab_w, tab_y + tab_h, tab_bg, 0.9)
 
         tab_border = (0, 230, 255) if tab_hovered else (75, 80, 95)
         cv2.rectangle(frame, (tab_x, tab_y), (tab_x + tab_w, tab_y + tab_h), tab_border, 1, cv2.LINE_AA)
@@ -197,9 +208,7 @@ class FurnitureDrawer:
             dh = int(self.current_height)
             drawer_top = self.h - dh
 
-            overlay_d = frame.copy()
-            cv2.rectangle(overlay_d, (0, drawer_top), (self.w, self.h), (16, 18, 24), -1)
-            cv2.addWeighted(overlay_d, 0.93, frame, 0.07, 0, frame)
+            self._blend_rect(frame, 0, drawer_top, self.w, self.h, (16, 18, 24), 0.93)
             cv2.line(frame, (0, drawer_top), (self.w, drawer_top), (0, 215, 255), 2, cv2.LINE_AA)
 
             # Draw Category Chips Bar at top of drawer
@@ -279,10 +288,8 @@ class FurnitureDrawer:
                     cx, cy = cursor_pos
                     is_card_hovered = (card_x <= cx <= card_x + self.card_w) and (card_y <= cy <= card_y + self.card_h)
 
-                card_overlay = frame.copy()
                 card_bg = (40, 48, 62) if is_card_hovered else (26, 28, 36)
-                cv2.rectangle(card_overlay, (card_x, card_y), (card_x + self.card_w, card_y + self.card_h), card_bg, -1)
-                cv2.addWeighted(card_overlay, 0.9, frame, 0.1, 0, frame)
+                self._blend_rect(frame, card_x, card_y, card_x + self.card_w, card_y + self.card_h, card_bg, 0.9)
 
                 card_border = (0, 255, 220) if is_card_hovered else (55, 60, 72)
                 cv2.rectangle(frame, (card_x, card_y), (card_x + self.card_w, card_y + self.card_h), card_border, 1, cv2.LINE_AA)
