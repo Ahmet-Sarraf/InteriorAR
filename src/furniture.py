@@ -196,6 +196,7 @@ class FurnitureItem:
         self.custom_color = None                           # (B, G, R) override for primary material
         self.is_grabbed = False
         self.is_colliding = False
+        self.is_locked = False
         self.bounding_box = (0, 0, 0, 0)                   # (x1, y1, x2, y2) visual screen bounds
         self.footprint_box = (0, 0, 0, 0)                  # (fx1, fy1, fx2, fy2) floor footprint bounds
 
@@ -231,7 +232,7 @@ class FurnitureItem:
             return 2
         return 1
 
-    def get_ground_offset_y(self, top_down_mode=False):
+    def get_ground_offset_y(self, top_down_mode=False, pitch_deg=16.0):
         """
         Returns the vertical screen pixel offset from the 3D centroid `self.pos[1]`
         down to the furniture's floor contact point (`y = -dy/2`) in 3D isometric view.
@@ -240,7 +241,7 @@ class FurnitureItem:
         if top_down_mode or self.is_floor_item or not hasattr(self.model, "dimensions"):
             return 0.0
         dy = float(self.model.dimensions[1])
-        return 0.5 * dy * self.scale * math.cos(math.radians(16.0))
+        return 0.5 * dy * self.scale * math.cos(math.radians(float(pitch_deg)))
 
     def get_surface_height_px(self):
         """Returns pixel height of this furniture item's top surface for stacking tabletop objects."""
@@ -260,6 +261,7 @@ class FurnitureItem:
             "scale": float(self.scale),
             "rotation_y": float(self.rotation_y),
             "elevation_px": float(self.elevation_px),
+            "is_locked": bool(self.is_locked),
             "custom_color": list(self.custom_color) if self.custom_color is not None else None
         }
 
@@ -275,6 +277,7 @@ class FurnitureItem:
         )
         item.rotation_y = float(data.get("rotation_y", 215.0))
         item.rotation_x = 89.0 if top_down_mode else 16.0
+        item.is_locked = bool(data.get("is_locked", False))
         if "elevation_px" in data:
             item.elevation_px = float(data["elevation_px"])
         if data.get("custom_color") is not None:
@@ -351,7 +354,7 @@ class FurnitureItem:
         self.scale = max(45.0, min(350.0, self.scale + delta_scale))
         self.rotation_y = (self.rotation_y + delta_rot) % 360.0
 
-    def render(self, frame, draw_wireframe=False, top_down_mode=False):
+    def render(self, frame, draw_wireframe=False, top_down_mode=False, target_pitch=16.0, room_yaw=215.0, show_lock_badge=False):
         """
         Renders the 3D model onto the frame using vectorized NumPy transformations,
         back-face culling, convex-hull contact shadow, elevation offset, and smooth 3D <-> 2D transition.
@@ -361,17 +364,18 @@ class FurnitureItem:
 
         h, w = frame.shape[:2]
 
-        # Smoothly animate camera pitch between 3D Studio (16 deg) and Top-Down 2D Floor Plan (89 deg)
-        target_rx = 89.0 if top_down_mode else 16.0
+        # Smoothly animate camera pitch between 3D Studio / AR pitch and Top-Down 2D Floor Plan (89 deg)
+        base_pitch = float(target_pitch)
+        target_rx = 89.0 if top_down_mode else base_pitch
         self.rotation_x = 0.78 * self.rotation_x + 0.22 * target_rx
 
-        # Smoothly scale vertical elevation offset (full in 3D view, 0 in 2D top-down plan)
-        plan_blend = max(0.0, min(1.0, (89.0 - self.rotation_x) / 73.0))
+        # Smoothly scale vertical elevation offset (full in 3D/AR view, 0 in 2D top-down plan)
+        pitch_span = max(1.0, 89.0 - base_pitch)
+        plan_blend = max(0.0, min(1.0, (89.0 - self.rotation_x) / pitch_span))
         eff_elev_y = float(self.elevation_px) * plan_blend
 
-        # In 3D Studio, room walls are at 215 deg yaw; in 2D CAD Blueprint, room walls are axis-aligned (180 deg).
-        # Smoothly un-rotate the 35 deg isometric room offset when transitioning to 2D Top-Down Plan!
-        eff_yaw_deg = self.rotation_y - (1.0 - plan_blend) * 35.0
+        # In 3D Studio, room walls orbit at room_yaw (default 215 deg); in 2D CAD Blueprint, room is axis-aligned (180 deg).
+        eff_yaw_deg = (self.rotation_y + plan_blend * (float(room_yaw) - 215.0)) - (1.0 - plan_blend) * 35.0
 
         # Rotation matrices
         rad_y = np.radians(eff_yaw_deg)
@@ -500,8 +504,16 @@ class FurnitureItem:
             if draw_edges:
                 cv2.polylines(frame, [pts], isClosed=True, color=wire_color, thickness=1, lineType=cv2.LINE_AA)
 
-        # 4.5 Collision or Elevation Badge when Grabbed in 3D view
-        if self.is_grabbed and not is_plan_view:
+        # 4.5 Collision, Lock, or Elevation Badge in 3D view
+        if self.is_locked and (show_lock_badge or self.is_grabbed) and not is_plan_view:
+            lock_tag = "KİLİTLİ"
+            (tw, th), _ = get_text_size(lock_tag, 0.34, 1)
+            tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
+            ty = max(65, y1 - 8)
+            cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (30, 52, 82), -1)
+            cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (80, 185, 255), 1, cv2.LINE_AA)
+            put_text(frame, lock_tag, (tx, ty), 0.34, (130, 220, 255), 1)
+        elif self.is_grabbed and not is_plan_view:
             if self.is_colliding:
                 warn_tag = "ÇARPIŞMA UYARISI!"
                 (tw, th), _ = get_text_size(warn_tag, 0.38, 2)

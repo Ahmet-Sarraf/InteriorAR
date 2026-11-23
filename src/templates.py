@@ -317,22 +317,23 @@ class SceneHistory:
             if os.path.exists(os.path.join(models_dir, d["obj_file"]))
         ]
 
-    def export_snapshot(self, base_canvas, scene_items, top_down_mode=False):
+    def export_snapshot(self, base_canvas, scene_items, top_down_mode=False, room=None):
         """Renders a clean, HUD-free architectural image of the room and saves to snapshots/."""
         os.makedirs(self.snapshots_dir, exist_ok=True)
         clean_frame = base_canvas.copy()
+        room_yaw = room.camera_yaw if room is not None else 215.0
 
         sorted_scene = sorted(scene_items, key=lambda it: (it.render_layer, float(it.pos[1])))
         for it in sorted_scene:
             was_grabbed = it.is_grabbed
             it.is_grabbed = False
-            it.render(clean_frame, top_down_mode=top_down_mode)
+            it.render(clean_frame, top_down_mode=top_down_mode, room_yaw=room_yaw)
             it.is_grabbed = was_grabbed
 
         h, w = clean_frame.shape[:2]
         mode_tag = "2B KAT PLANI" if top_down_mode else "3B STÜDYO RENDER"
-        stamp = f"InteriorAR Studio  |  {mode_tag}"
-        put_text(clean_frame, stamp, (w - 310, h - 18), 0.45, (180, 210, 230), 1)
+        stamp = f"InteriorAR Studio  |  {mode_tag}  |  {len(scene_items)} Eşya"
+        put_text(clean_frame, stamp, (w - 360, h - 18), 0.45, (180, 210, 230), 1)
 
         fname = f"tasarim_{time.strftime('%Y%m%d_%H%M%S')}.png"
         out_path = os.path.join(self.snapshots_dir, fname)

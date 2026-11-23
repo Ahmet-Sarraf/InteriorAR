@@ -109,16 +109,28 @@ class VirtualRoom:
         },
     ]
 
-    def __init__(self, floor_idx=0, wall_idx=0, size_idx=0):
+    CAMERA_ANGLES = (215.0, 305.0, 35.0, 125.0)
+
+    def __init__(self, floor_idx=0, wall_idx=0, size_idx=0, view_angle_idx=0):
         self.floor_idx = floor_idx % len(self.FLOOR_MATERIALS)
         self.wall_idx = wall_idx % len(self.WALL_COLORS)
         self.size_idx = size_idx % len(self.ROOM_SIZES)
+        self.view_angle_idx = view_angle_idx % len(self.CAMERA_ANGLES)
         self._cached_studio = None
         self._cached_blueprint = None
 
         # Live AR Camera floor calibration parameters
         self.ar_pitch = 16.0
         self.ar_cy_offset = 0.0
+
+    @property
+    def camera_yaw(self):
+        return self.CAMERA_ANGLES[self.view_angle_idx]
+
+    def cycle_view_angle(self, step=1):
+        self.view_angle_idx = (self.view_angle_idx + step) % len(self.CAMERA_ANGLES)
+        self.invalidate_cache()
+        return self.camera_yaw
 
     @property
     def current_floor(self):
@@ -160,7 +172,8 @@ class VirtualRoom:
         return {
             "floor_id": self.current_floor["id"],
             "wall_id": self.current_wall["id"],
-            "size_id": self.current_size["id"]
+            "size_id": self.current_size["id"],
+            "view_angle_idx": int(self.view_angle_idx),
         }
 
     def from_dict(self, data):
@@ -182,6 +195,8 @@ class VirtualRoom:
             if s["id"] == size_id:
                 self.size_idx = i
                 break
+        if "view_angle_idx" in data:
+            self.view_angle_idx = int(data["view_angle_idx"]) % len(self.CAMERA_ANGLES)
         self.invalidate_cache()
 
     def get_studio_canvas(self, w=1280, h=720):
@@ -194,12 +209,18 @@ class VirtualRoom:
             self._cached_blueprint = self.create_cad_blueprint(w, h)
         return self._cached_blueprint
 
+    def get_effective_view_params(self, ar_camera_mode=False):
+        """Returns active (pitch_deg, cy_offset) for 3D Studio or Live AR mode."""
+        if ar_camera_mode:
+            return float(self.ar_pitch), float(self.ar_cy_offset)
+        return 16.0, 0.0
+
     # -------------------------------------------------------------------------
     # BIJECTIVE 3D <-> 2D ROOM COORDINATE SYSTEM (u, v in [-0.5, +0.5])
     # u = -0.5 (Left open edge)  --> u = +0.5 (Right Door Wall, X = -W/2)
     # v = -0.5 (Back Window Wall, Z = +D/2) --> v = +0.5 (Front open edge)
     # -------------------------------------------------------------------------
-    def screen_to_room_uv(self, sx, sy, top_down_mode=False, w=1280, h=720):
+    def screen_to_room_uv(self, sx, sy, top_down_mode=False, w=1280, h=720, ar_camera_mode=False):
         """Converts screen pixel (sx, sy) into normalized room coordinates (u, v)."""
         if top_down_mode:
             rx1, ry1, rx2, ry2 = self.get_2d_room_bounds(w, h)
@@ -215,11 +236,12 @@ class VirtualRoom:
         W = float(size_info["w"])
         D = float(size_info["d"])
         scale = float(size_info["scale"])
+        pitch_deg, cy_off = self.get_effective_view_params(ar_camera_mode)
         cx = float(size_info["cx"])
-        cy = float(size_info["cy"])
+        cy = float(size_info["cy"]) + cy_off
 
-        yaw_rad = math.radians(215.0)
-        pitch_rad = math.radians(16.0)
+        yaw_rad = math.radians(self.camera_yaw)
+        pitch_rad = math.radians(pitch_deg)
         cos_y, sin_y = math.cos(yaw_rad), math.sin(yaw_rad)
         sin_x = max(1e-4, math.sin(pitch_rad))
 
@@ -234,7 +256,7 @@ class VirtualRoom:
         v = -z_3d / D
         return float(u), float(v)
 
-    def room_uv_to_screen(self, u, v, top_down_mode=False, w=1280, h=720):
+    def room_uv_to_screen(self, u, v, top_down_mode=False, w=1280, h=720, ar_camera_mode=False):
         """Projects normalized room coordinates (u, v) to screen pixel (sx, sy)."""
         if top_down_mode:
             rx1, ry1, rx2, ry2 = self.get_2d_room_bounds(w, h)
@@ -250,14 +272,15 @@ class VirtualRoom:
         W = float(size_info["w"])
         D = float(size_info["d"])
         scale = float(size_info["scale"])
+        pitch_deg, cy_off = self.get_effective_view_params(ar_camera_mode)
         cx = float(size_info["cx"])
-        cy = float(size_info["cy"])
+        cy = float(size_info["cy"]) + cy_off
 
         x_3d = -float(u) * W
         z_3d = -float(v) * D
 
-        yaw_rad = math.radians(215.0)
-        pitch_rad = math.radians(16.0)
+        yaw_rad = math.radians(self.camera_yaw)
+        pitch_rad = math.radians(pitch_deg)
         cos_y, sin_y = math.cos(yaw_rad), math.sin(yaw_rad)
         sin_x = math.sin(pitch_rad)
 
@@ -269,31 +292,46 @@ class VirtualRoom:
         sy = cy - ry_norm * scale
         return float(sx), float(sy)
 
-    def convert_scene_positions(self, scene_items, from_top_down, to_top_down, w=1280, h=720):
+    def convert_scene_positions(
+        self,
+        scene_items,
+        from_top_down,
+        to_top_down,
+        w=1280,
+        h=720,
+        from_ar=False,
+        to_ar=False,
+    ):
         """
         Converts all furniture positions in `scene_items` when toggling between
-        3D Isometric Studio and 2D Floor Plan using each item's floor contact point,
-        so every item stays at its exact physical room spot without drift.
+        3D Isometric Studio, Live AR Camera, and 2D Floor Plan using each item's
+        floor contact point, so every item stays at its exact physical room spot without drift.
         """
-        if from_top_down == to_top_down:
+        if from_top_down == to_top_down and from_ar == to_ar:
             return
+        pitch_from, _ = self.get_effective_view_params(from_ar)
+        pitch_to, _ = self.get_effective_view_params(to_ar)
         for it in scene_items:
-            off_from = it.get_ground_offset_y(top_down_mode=from_top_down)
-            off_to = it.get_ground_offset_y(top_down_mode=to_top_down)
+            off_from = it.get_ground_offset_y(top_down_mode=from_top_down, pitch_deg=pitch_from)
+            off_to = it.get_ground_offset_y(top_down_mode=to_top_down, pitch_deg=pitch_to)
             gx_in = float(it.pos[0])
             gy_in = float(it.pos[1]) + off_from
 
-            u, v = self.screen_to_room_uv(gx_in, gy_in, top_down_mode=from_top_down, w=w, h=h)
+            u, v = self.screen_to_room_uv(
+                gx_in, gy_in, top_down_mode=from_top_down, w=w, h=h, ar_camera_mode=from_ar
+            )
             u = max(-0.46, min(0.46, u))
             v = max(-0.46, min(0.46, v))
-            gx_out, gy_out = self.room_uv_to_screen(u, v, top_down_mode=to_top_down, w=w, h=h)
+            gx_out, gy_out = self.room_uv_to_screen(
+                u, v, top_down_mode=to_top_down, w=w, h=h, ar_camera_mode=to_ar
+            )
             it.pos[0] = float(gx_out)
             it.pos[1] = float(gy_out - off_to)
 
     def create_isometric_studio(self, w=1280, h=720):
         """
-        Renders an authentic, architectural 3D cutaway room box (isometric diorama).
-        Camera projection matrix matches furniture orientation (yaw=215 deg, pitch=16 deg).
+        Renders an authentic, architectural 3D cutaway room box (isometric diorama)
+        supporting all 4 orthogonal orbit camera angles (215°, 305°, 35°, 125°).
         """
         canvas = np.zeros((h, w, 3), dtype=np.uint8)
 
@@ -306,7 +344,7 @@ class VirtualRoom:
             canvas[y, :] = (b, g, r)
 
         # 2. Camera projection setup
-        yaw = 215.0
+        yaw = float(self.camera_yaw)
         pitch = 16.0
         ry, rx = math.radians(yaw), math.radians(pitch)
         cos_y, sin_y = math.cos(ry), math.sin(ry)
@@ -333,72 +371,86 @@ class VirtualRoom:
             sy = -rot[:, 1] * scale + cy
             return np.column_stack([sx, sy]).astype(np.int32)
 
+        # Determine which X-wall and which Z-wall are in the background vs foreground cutaway
+        bx = -1.0 if sin_y < 0.0 else 1.0   # Back X-wall sign (-W/2 or +W/2)
+        bz = 1.0 if cos_y < 0.0 else -1.0   # Back Z-wall sign (+D/2 or -D/2)
+        fx = -bx
+        fz = -bz
+
         # 3. Compute 3D Room Box Geometry
         pts_floor = prj([
-            [-W/2, 0,  D/2],   # back corner
-            [ W/2, 0,  D/2],   # left corner
-            [ W/2, 0, -D/2],   # front corner
-            [-W/2, 0, -D/2],   # right corner
+            [bx * W/2, 0, bz * D/2],
+            [fx * W/2, 0, bz * D/2],
+            [fx * W/2, 0, fz * D/2],
+            [bx * W/2, 0, fz * D/2],
         ])
 
-        pts_left_wall = prj([
-            [ W/2, 0,  D/2],
-            [-W/2, 0,  D/2],
-            [-W/2, H,  D/2],
-            [ W/2, H,  D/2],
+        pts_z_wall = prj([
+            [fx * W/2, 0, bz * D/2],
+            [bx * W/2, 0, bz * D/2],
+            [bx * W/2, H, bz * D/2],
+            [fx * W/2, H, bz * D/2],
         ])
 
-        pts_right_wall = prj([
-            [-W/2, 0,  D/2],
-            [-W/2, 0, -D/2],
-            [-W/2, H, -D/2],
-            [-W/2, H,  D/2],
+        pts_x_wall = prj([
+            [bx * W/2, 0, bz * D/2],
+            [bx * W/2, 0, fz * D/2],
+            [bx * W/2, H, fz * D/2],
+            [bx * W/2, H, bz * D/2],
         ])
 
-        pts_top_left = prj([
-            [ W/2,     H, D/2],
-            [-W/2,     H, D/2],
-            [-W/2 - T, H, D/2 + T],
-            [ W/2,     H, D/2 + T],
+        pts_top_z = prj([
+            [fx * W/2,             H, bz * D/2],
+            [bx * W/2,             H, bz * D/2],
+            [bx * (W/2 + T),       H, bz * (D/2 + T)],
+            [fx * W/2,             H, bz * (D/2 + T)],
         ])
 
-        pts_top_right = prj([
-            [-W/2,     H,  D/2],
-            [-W/2,     H, -D/2],
-            [-W/2 - T, H, -D/2],
-            [-W/2 - T, H,  D/2 + T],
+        pts_top_x = prj([
+            [bx * W/2,             H, bz * D/2],
+            [bx * W/2,             H, fz * D/2],
+            [bx * (W/2 + T),       H, fz * D/2],
+            [bx * (W/2 + T),       H, bz * (D/2 + T)],
         ])
 
-        pts_slab_left = prj([
-            [ W/2,  0,  D/2],
-            [ W/2,  0, -D/2],
-            [ W/2, -B, -D/2],
-            [ W/2, -B,  D/2],
+        pts_slab_x = prj([
+            [fx * W/2,  0, bz * D/2],
+            [fx * W/2,  0, fz * D/2],
+            [fx * W/2, -B, fz * D/2],
+            [fx * W/2, -B, bz * D/2],
         ])
 
-        pts_slab_right = prj([
-            [ W/2,  0, -D/2],
-            [-W/2,  0, -D/2],
-            [-W/2, -B, -D/2],
-            [ W/2, -B, -D/2],
+        pts_slab_z = prj([
+            [fx * W/2,  0, fz * D/2],
+            [bx * W/2,  0, fz * D/2],
+            [bx * W/2, -B, fz * D/2],
+            [fx * W/2, -B, fz * D/2],
         ])
 
         wall_info = self.current_wall
         floor_info = self.current_floor
 
-        # 4. Render 3D Floor Pedestal Slab
-        cv2.fillPoly(canvas, [pts_slab_left], (36, 40, 50), lineType=cv2.LINE_AA)
-        cv2.fillPoly(canvas, [pts_slab_right], (28, 31, 40), lineType=cv2.LINE_AA)
-        cv2.polylines(canvas, [pts_slab_left], True, (50, 54, 66), 1, lineType=cv2.LINE_AA)
-        cv2.polylines(canvas, [pts_slab_right], True, (50, 54, 66), 1, lineType=cv2.LINE_AA)
+        # Assign brighter/darker wall tint based on which back wall is screen-left vs screen-right
+        z_wall_mid_sx = int(np.mean(pts_z_wall[:, 0]))
+        x_wall_mid_sx = int(np.mean(pts_x_wall[:, 0]))
+        if z_wall_mid_sx <= x_wall_mid_sx:
+            z_wall_col, x_wall_col = wall_info["left_bgr"], wall_info["right_bgr"]
+        else:
+            z_wall_col, x_wall_col = wall_info["right_bgr"], wall_info["left_bgr"]
 
-        # 5. Render Left Wall & Right Wall Inner Faces
-        cv2.fillPoly(canvas, [pts_left_wall], wall_info["left_bgr"], lineType=cv2.LINE_AA)
-        cv2.fillPoly(canvas, [pts_right_wall], wall_info["right_bgr"], lineType=cv2.LINE_AA)
+        # 4. Render 3D Floor Pedestal Slab
+        cv2.fillPoly(canvas, [pts_slab_x], (36, 40, 50), lineType=cv2.LINE_AA)
+        cv2.fillPoly(canvas, [pts_slab_z], (28, 31, 40), lineType=cv2.LINE_AA)
+        cv2.polylines(canvas, [pts_slab_x], True, (50, 54, 66), 1, lineType=cv2.LINE_AA)
+        cv2.polylines(canvas, [pts_slab_z], True, (50, 54, 66), 1, lineType=cv2.LINE_AA)
+
+        # 5. Render Back Walls Inner Faces
+        cv2.fillPoly(canvas, [pts_z_wall], z_wall_col, lineType=cv2.LINE_AA)
+        cv2.fillPoly(canvas, [pts_x_wall], x_wall_col, lineType=cv2.LINE_AA)
 
         # 6. Render Wall Top Thickness Faces
-        cv2.fillPoly(canvas, [pts_top_left], wall_info["top_bgr"], lineType=cv2.LINE_AA)
-        cv2.fillPoly(canvas, [pts_top_right], wall_info["right_bgr"], lineType=cv2.LINE_AA)
+        cv2.fillPoly(canvas, [pts_top_z], wall_info["top_bgr"], lineType=cv2.LINE_AA)
+        cv2.fillPoly(canvas, [pts_top_x], wall_info["right_bgr"], lineType=cv2.LINE_AA)
 
         # 7. Render 3D Floor Surface
         cv2.fillPoly(canvas, [pts_floor], floor_info["base_bgr"], lineType=cv2.LINE_AA)
@@ -442,113 +494,117 @@ class VirtualRoom:
                 p2 = prj([[xi, 0,  D/2]])[0]
                 cv2.line(canvas, tuple(p1), tuple(p2), joint_col, 1, lineType=cv2.LINE_AA)
 
-        # 9. 3D Baseboards (Süpürgelik) along Wall Bottoms
+        # 9. 3D Baseboards (Süpürgelik) along Back Wall Bottoms
         sb_h = 0.10
-        sb_left = prj([
-            [ W/2, 0,    D/2],
-            [-W/2, 0,    D/2],
-            [-W/2, sb_h, D/2],
-            [ W/2, sb_h, D/2],
+        sb_z = prj([
+            [fx * W/2, 0,    bz * D/2],
+            [bx * W/2, 0,    bz * D/2],
+            [bx * W/2, sb_h, bz * D/2],
+            [fx * W/2, sb_h, bz * D/2],
         ])
-        sb_right = prj([
-            [-W/2, 0,     D/2],
-            [-W/2, 0,    -D/2],
-            [-W/2, sb_h, -D/2],
-            [-W/2, sb_h,  D/2],
+        sb_x = prj([
+            [bx * W/2, 0,    bz * D/2],
+            [bx * W/2, 0,    fz * D/2],
+            [bx * W/2, sb_h, fz * D/2],
+            [bx * W/2, sb_h, bz * D/2],
         ])
-        cv2.fillPoly(canvas, [sb_left], (45, 48, 58), lineType=cv2.LINE_AA)
-        cv2.fillPoly(canvas, [sb_right], (38, 41, 50), lineType=cv2.LINE_AA)
-        cv2.polylines(canvas, [sb_left], True, (65, 70, 82), 1, lineType=cv2.LINE_AA)
-        cv2.polylines(canvas, [sb_right], True, (65, 70, 82), 1, lineType=cv2.LINE_AA)
+        cv2.fillPoly(canvas, [sb_z], (45, 48, 58), lineType=cv2.LINE_AA)
+        cv2.fillPoly(canvas, [sb_x], (38, 41, 50), lineType=cv2.LINE_AA)
+        cv2.polylines(canvas, [sb_z], True, (65, 70, 82), 1, lineType=cv2.LINE_AA)
+        cv2.polylines(canvas, [sb_x], True, (65, 70, 82), 1, lineType=cv2.LINE_AA)
 
-        # 10. Recessed 3D Panoramic Window on Left Wall (Z = D/2)
-        wx1, wx2 = W * 0.24, -W * 0.18
-        wy1, wy2 = 0.62, H - 0.28
-        w_depth = 0.10
-        pts_win_outer = prj([
-            [wx1, wy1, D/2],
-            [wx2, wy1, D/2],
-            [wx2, wy2, D/2],
-            [wx1, wy2, D/2],
-        ])
-        pts_win_glass = prj([
-            [wx1, wy1, D/2 + w_depth],
-            [wx2, wy1, D/2 + w_depth],
-            [wx2, wy2, D/2 + w_depth],
-            [wx1, wy2, D/2 + w_depth],
-        ])
-        pts_win_sill = prj([
-            [wx1, wy1, D/2],
-            [wx2, wy1, D/2],
-            [wx2, wy1, D/2 + w_depth],
-            [wx1, wy1, D/2 + w_depth],
-        ])
-        pts_win_jam_r = prj([
-            [wx2, wy1, D/2],
-            [wx2, wy2, D/2],
-            [wx2, wy2, D/2 + w_depth],
-            [wx2, wy1, D/2 + w_depth],
-        ])
-        cv2.fillPoly(canvas, [pts_win_outer], (52, 58, 68), lineType=cv2.LINE_AA)
-        cv2.fillPoly(canvas, [pts_win_sill], (125, 132, 145), lineType=cv2.LINE_AA)
-        cv2.fillPoly(canvas, [pts_win_jam_r], (95, 102, 115), lineType=cv2.LINE_AA)
-        cv2.fillPoly(canvas, [pts_win_glass], (218, 202, 168), lineType=cv2.LINE_AA)
+        # 10. Recessed 3D Panoramic Window on +Z Wall (rendered whenever +Z is a back wall)
+        if bz > 0:
+            wx1, wx2 = W * 0.24, -W * 0.18
+            wy1, wy2 = 0.62, H - 0.28
+            w_depth = 0.10
+            pts_win_outer = prj([
+                [wx1, wy1, D/2],
+                [wx2, wy1, D/2],
+                [wx2, wy2, D/2],
+                [wx1, wy2, D/2],
+            ])
+            pts_win_glass = prj([
+                [wx1, wy1, D/2 + w_depth],
+                [wx2, wy1, D/2 + w_depth],
+                [wx2, wy2, D/2 + w_depth],
+                [wx1, wy2, D/2 + w_depth],
+            ])
+            pts_win_sill = prj([
+                [wx1, wy1, D/2],
+                [wx2, wy1, D/2],
+                [wx2, wy1, D/2 + w_depth],
+                [wx1, wy1, D/2 + w_depth],
+            ])
+            jamb_x = wx2 if bx < 0 else wx1
+            pts_win_jamb = prj([
+                [jamb_x, wy1, D/2],
+                [jamb_x, wy2, D/2],
+                [jamb_x, wy2, D/2 + w_depth],
+                [jamb_x, wy1, D/2 + w_depth],
+            ])
+            cv2.fillPoly(canvas, [pts_win_outer], (52, 58, 68), lineType=cv2.LINE_AA)
+            cv2.fillPoly(canvas, [pts_win_sill], (125, 132, 145), lineType=cv2.LINE_AA)
+            cv2.fillPoly(canvas, [pts_win_jamb], (95, 102, 115), lineType=cv2.LINE_AA)
+            cv2.fillPoly(canvas, [pts_win_glass], (218, 202, 168), lineType=cv2.LINE_AA)
 
-        pts_glare = prj([
-            [wx1 - 0.12, wy1 + 0.08, D/2 + w_depth],
-            [wx1 - 0.48, wy1 + 0.08, D/2 + w_depth],
-            [wx1 - 0.22, wy2 - 0.08, D/2 + w_depth],
-            [wx1 - 0.02, wy2 - 0.08, D/2 + w_depth],
-        ])
-        glare_overlay = canvas.copy()
-        cv2.fillPoly(glare_overlay, [pts_glare], (248, 242, 225), lineType=cv2.LINE_AA)
-        cv2.addWeighted(glare_overlay, 0.35, canvas, 0.65, 0, canvas)
+            pts_glare = prj([
+                [wx1 - 0.12, wy1 + 0.08, D/2 + w_depth],
+                [wx1 - 0.48, wy1 + 0.08, D/2 + w_depth],
+                [wx1 - 0.22, wy2 - 0.08, D/2 + w_depth],
+                [wx1 - 0.02, wy2 - 0.08, D/2 + w_depth],
+            ])
+            glare_overlay = canvas.copy()
+            cv2.fillPoly(glare_overlay, [pts_glare], (248, 242, 225), lineType=cv2.LINE_AA)
+            cv2.addWeighted(glare_overlay, 0.35, canvas, 0.65, 0, canvas)
 
-        w_mid_x = (wx1 + wx2) * 0.5
-        m_bot = prj([[w_mid_x, wy1, D/2 + w_depth]])[0]
-        m_top = prj([[w_mid_x, wy2, D/2 + w_depth]])[0]
-        cv2.line(canvas, tuple(m_bot), tuple(m_top), (52, 58, 68), 2, lineType=cv2.LINE_AA)
-        cv2.polylines(canvas, [pts_win_outer], True, (42, 48, 58), 2, lineType=cv2.LINE_AA)
+            w_mid_x = (wx1 + wx2) * 0.5
+            m_bot = prj([[w_mid_x, wy1, D/2 + w_depth]])[0]
+            m_top = prj([[w_mid_x, wy2, D/2 + w_depth]])[0]
+            cv2.line(canvas, tuple(m_bot), tuple(m_top), (52, 58, 68), 2, lineType=cv2.LINE_AA)
+            cv2.polylines(canvas, [pts_win_outer], True, (42, 48, 58), 2, lineType=cv2.LINE_AA)
 
-        # 11. Warm Daylight Spill on Floor from 3D Window
+        # 11. Warm Daylight Spill on Floor from +Z Window (always projects onto floor!)
+        wx1_s, wx2_s = W * 0.24, -W * 0.18
         sun_pts = prj([
-            [wx1 - 0.05, 0, D/2 - 0.18],
-            [wx2 + 0.05, 0, D/2 - 0.18],
-            [wx2 - 0.35, 0, D/2 - 1.75],
-            [wx1 - 0.45, 0, D/2 - 1.75],
+            [wx1_s - 0.05, 0, D/2 - 0.18],
+            [wx2_s + 0.05, 0, D/2 - 0.18],
+            [wx2_s - 0.35, 0, D/2 - 1.75],
+            [wx1_s - 0.45, 0, D/2 - 1.75],
         ])
         sun_overlay = canvas.copy()
         cv2.fillPoly(sun_overlay, [sun_pts], (215, 235, 250), lineType=cv2.LINE_AA)
         cv2.addWeighted(sun_overlay, 0.14, canvas, 0.86, 0, canvas)
 
-        # 12. Modern Architectural Doorway on Right Wall (X = -W/2)
-        dz1, dz2 = -D/2 + 1.35, -D/2 + 0.38
-        dh = min(1.78, H - 0.24)
-        pts_door_frame = prj([
-            [-W/2, 0,  dz1],
-            [-W/2, 0,  dz2],
-            [-W/2, dh, dz2],
-            [-W/2, dh, dz1],
-        ])
-        pts_door_leaf = prj([
-            [-W/2, 0,         dz1 - 0.05],
-            [-W/2, 0,         dz2 + 0.05],
-            [-W/2, dh - 0.05, dz2 + 0.05],
-            [-W/2, dh - 0.05, dz1 - 0.05],
-        ])
-        cv2.fillPoly(canvas, [pts_door_frame], (48, 52, 62), lineType=cv2.LINE_AA)
-        cv2.fillPoly(canvas, [pts_door_leaf], (78, 92, 114), lineType=cv2.LINE_AA)
-        cv2.polylines(canvas, [pts_door_frame], True, (35, 38, 46), 2, lineType=cv2.LINE_AA)
-        p_handle = prj([[-W/2, dh * 0.48, dz2 + 0.16]])[0]
-        cv2.circle(canvas, tuple(p_handle), 3, (190, 215, 235), -1, lineType=cv2.LINE_AA)
+        # 12. Modern Architectural Doorway on -X Wall (rendered whenever -X is a back wall)
+        if bx < 0:
+            dz1, dz2 = -D/2 + 1.35, -D/2 + 0.38
+            dh = min(1.78, H - 0.24)
+            pts_door_frame = prj([
+                [-W/2, 0,  dz1],
+                [-W/2, 0,  dz2],
+                [-W/2, dh, dz2],
+                [-W/2, dh, dz1],
+            ])
+            pts_door_leaf = prj([
+                [-W/2, 0,         dz1 - 0.05],
+                [-W/2, 0,         dz2 + 0.05],
+                [-W/2, dh - 0.05, dz2 + 0.05],
+                [-W/2, dh - 0.05, dz1 - 0.05],
+            ])
+            cv2.fillPoly(canvas, [pts_door_frame], (48, 52, 62), lineType=cv2.LINE_AA)
+            cv2.fillPoly(canvas, [pts_door_leaf], (78, 92, 114), lineType=cv2.LINE_AA)
+            cv2.polylines(canvas, [pts_door_frame], True, (35, 38, 46), 2, lineType=cv2.LINE_AA)
+            p_handle = prj([[-W/2, dh * 0.48, dz2 + 0.16]])[0]
+            cv2.circle(canvas, tuple(p_handle), 3, (190, 215, 235), -1, lineType=cv2.LINE_AA)
 
         # 13. Corner Seam & Ambient Occlusion Shading
         p_corner_bot = pts_floor[0]
-        p_corner_top = pts_left_wall[2]
+        p_corner_top = pts_z_wall[2]
         cv2.line(canvas, tuple(p_corner_bot), tuple(p_corner_top), (30, 34, 44), 3, lineType=cv2.LINE_AA)
         cv2.line(canvas, tuple(p_corner_bot), tuple(p_corner_top), (15, 18, 25), 1, lineType=cv2.LINE_AA)
 
-        for p in [pts_floor, pts_left_wall, pts_right_wall, pts_top_left, pts_top_right]:
+        for p in [pts_floor, pts_z_wall, pts_x_wall, pts_top_z, pts_top_x]:
             cv2.polylines(canvas, [p], True, (42, 46, 56), 1, lineType=cv2.LINE_AA)
 
         # Floor center anchor crosshair
@@ -556,7 +612,8 @@ class VirtualRoom:
         cv2.drawMarker(canvas, tuple(p_anchor), (0, 220, 255), cv2.MARKER_CROSS, 18, 1, cv2.LINE_AA)
 
         # Architectural stamp watermark
-        stamp = f"3B SANAL ODA: {size_info['name']}  |  {floor_info['name']}  |  {wall_info['name']}"
+        corner_idx = self.view_angle_idx + 1
+        stamp = f"3B SANAL ODA (Açı {corner_idx}/4): {size_info['name']}  |  {floor_info['name']}  |  {wall_info['name']}"
         put_text(canvas, stamp, (24, h - 18), 0.40, (140, 150, 168), 1)
 
         return canvas
@@ -635,7 +692,7 @@ class VirtualRoom:
         h, w = canvas.shape[:2]
         overlay = canvas.copy()
 
-        yaw = 215.0
+        yaw = float(self.camera_yaw)
         pitch = self.ar_pitch
         ry, rx = math.radians(yaw), math.radians(pitch)
         cos_y, sin_y = math.cos(ry), math.sin(ry)
@@ -680,9 +737,21 @@ class VirtualRoom:
         cv2.drawMarker(overlay, tuple(p_anchor), (0, 255, 180), cv2.MARKER_CROSS, 22, 2, cv2.LINE_AA)
         cv2.addWeighted(overlay, 0.28, canvas, 0.72, 0, canvas)
 
-        stamp = f"CANLI AR KAMERA MODU: {size_info['name']}  |  Eğim: {int(self.ar_pitch)}° (Kalibrasyon: [ / ] tuşları)"
+        stamp = f"CANLI AR KAMERA MODU: {size_info['name']}  |  Eğim: {int(self.ar_pitch)}° | Yükseklik: {int(self.ar_cy_offset)}px"
         put_text(canvas, stamp, (24, h - 18), 0.40, (0, 240, 255), 1)
         return canvas
+
+    def get_nearest_wall_distances_cm(self, u, v, margin_u=0.05, margin_v=0.05):
+        """Returns metric clearances in cm from an item at (u, v) to the 4 room walls."""
+        sz = self.current_size
+        w_cm = float(sz["w_m"]) * 100.0
+        d_cm = float(sz["d_m"]) * 100.0
+        return {
+            "u_neg_cm": max(0, int(round((u + 0.5 - margin_u) * w_cm))),   # +X wall
+            "u_pos_cm": max(0, int(round((0.5 - u - margin_u) * w_cm))),   # -X door wall
+            "v_neg_cm": max(0, int(round((v + 0.5 - margin_v) * d_cm))),   # +Z window wall
+            "v_pos_cm": max(0, int(round((0.5 - v - margin_v) * d_cm))),   # -Z wall
+        }
 
     def get_2d_room_bounds(self, w=1280, h=720):
         """Returns (rx1, ry1, rx2, ry2) of the 2D CAD room perimeter."""
@@ -696,10 +765,21 @@ class VirtualRoom:
         ry2 = ry1 + box_h
         return rx1, ry1, rx2, ry2
 
-    def clamp_position(self, x, y, top_down_mode=False, w=1280, h=720, ground_offset_y=0.0, margin_u=0.05, margin_v=0.05):
+    def clamp_position(
+        self,
+        x,
+        y,
+        top_down_mode=False,
+        w=1280,
+        h=720,
+        ground_offset_y=0.0,
+        margin_u=0.05,
+        margin_v=0.05,
+        ar_camera_mode=False,
+    ):
         """
         Clamps furniture position to valid room floor boundaries in both
-        2D CAD Plan mode (rectangle) and 3D Isometric Studio mode (3D floor diamond),
+        2D CAD Plan mode (rectangle) and 3D Isometric Studio / Live AR mode (3D floor diamond),
         respecting the item's orientation-dependent wall margins.
         """
         if top_down_mode:
@@ -713,12 +793,16 @@ class VirtualRoom:
 
         # Convert ground contact point to 3D normalized floor coordinates (u, v) and clamp within room walls
         gy = float(y) + float(ground_offset_y)
-        u, v = self.screen_to_room_uv(x, gy, top_down_mode=False, w=w, h=h)
+        u, v = self.screen_to_room_uv(
+            x, gy, top_down_mode=False, w=w, h=h, ar_camera_mode=ar_camera_mode
+        )
         max_u = max(0.32, 0.49 - float(margin_u))
         max_v = max(0.32, 0.49 - float(margin_v))
-        u_clamped = max(-0.46, min(max_u, u))
-        v_clamped = max(-max_v, min(0.46, v))
-        sx, sy_ground = self.room_uv_to_screen(u_clamped, v_clamped, top_down_mode=False, w=w, h=h)
+        u_clamped = max(-max_u, min(max_u, u))
+        v_clamped = max(-max_v, min(max_v, v))
+        sx, sy_ground = self.room_uv_to_screen(
+            u_clamped, v_clamped, top_down_mode=False, w=w, h=h, ar_camera_mode=ar_camera_mode
+        )
         sy = sy_ground - float(ground_offset_y)
 
         return (
