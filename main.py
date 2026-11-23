@@ -9,6 +9,7 @@ Pair-programmed by Antigravity
 
 import sys
 import os
+import math
 import time
 import cv2
 import numpy as np
@@ -25,13 +26,6 @@ from src.drawer import FurnitureDrawer
 from src.trash import TrashCan
 from src.templates import RoomTemplates, SceneHistory
 from src.room import VirtualRoom
-
-
-WALL_ALIGNABLE_KEYWORDS = (
-    "sofa", "lounge", "bed", "bookcase", "cabinet", "desk", "wardrobe",
-    "television", "mirror", "hood", "lampwall", "coatrack", "fridge",
-    "stove", "sink", "washer", "dryer", "bathtub", "shower", "toilet", "bench",
-)
 
 
 # The 4 orthogonal room wall orientations in 3D studio space:
@@ -82,23 +76,31 @@ def get_item_wall_margins_uv(item, room):
     room_w_px = float(sz["w"]) * float(sz["scale"])
     room_d_px = float(sz["d"]) * float(sz["scale"])
 
-    margin_u = max(0.03, min(0.14, ext_x_px / max(1.0, room_w_px)))
-    margin_v = max(0.03, min(0.14, ext_z_px / max(1.0, room_d_px)))
+    min_m = 0.015 if item.is_tabletop_item else 0.03
+    margin_u = max(min_m, min(0.14, ext_x_px / max(1.0, room_w_px)))
+    margin_v = max(min_m, min(0.14, ext_z_px / max(1.0, room_d_px)))
     return margin_u, margin_v
 
 
-def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down_mode=False, room=None):
+def compute_smart_alignment(
+    raw_x, raw_y, held_item, scene_items, w, h, top_down_mode=False, room=None, ar_camera_mode=False
+):
     """
     Computes magnetic alignment laser guides against nearby furniture items
     and straightens wall-adjacent furniture to the nearest wall-compatible angle
     (horizontal OR vertical depending on how the user angled it).
     """
-    ground_off = held_item.get_ground_offset_y(top_down_mode=top_down_mode) if held_item is not None else 0.0
+    pitch_deg = room.ar_pitch if (ar_camera_mode and room is not None) else 16.0
+    ground_off = (
+        held_item.get_ground_offset_y(top_down_mode=top_down_mode, pitch_deg=pitch_deg)
+        if held_item is not None else 0.0
+    )
     margin_u, margin_v = get_item_wall_margins_uv(held_item, room)
     if room is not None:
         raw_x, raw_y = room.clamp_position(
             raw_x, raw_y, top_down_mode=top_down_mode, w=w, h=h,
-            ground_offset_y=ground_off, margin_u=margin_u, margin_v=margin_v
+            ground_offset_y=ground_off, margin_u=margin_u, margin_v=margin_v,
+            ar_camera_mode=ar_camera_mode,
         )
 
     snap_thresh = 6.0
@@ -133,18 +135,20 @@ def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down
             snapped_y = oy
             snap_target_y = (ox, oy, "HİZALI Y", False)
 
-    # 2. Smart Wall-Adaptive Straightening (snaps angle to nearest 90° wall orientation: yatay or dikey!)
+    # 2. Smart Wall-Adaptive Straightening (all 4 room walls) + Live Metric Laser Ruler
     if room is not None and held_item is not None and not held_item.is_floor_item:
         u, v = room.screen_to_room_uv(
-            snapped_x, snapped_y + ground_off, top_down_mode=top_down_mode, w=w, h=h
+            snapped_x, snapped_y + ground_off, top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode
         )
-        wall_v_limit = -(0.49 - margin_v)
-        wall_u_limit = (0.49 - margin_u)
+        wall_v_lim = 0.49 - margin_v
+        wall_u_lim = 0.49 - margin_u
 
-        near_left_wall = (v <= wall_v_limit + 0.055)
-        near_right_wall = (u >= wall_u_limit - 0.055)
+        near_v_neg = (v <= -wall_v_lim + 0.055)   # +Z window wall
+        near_v_pos = (v >= wall_v_lim - 0.055)    # -Z wall
+        near_u_pos = (u >= wall_u_lim - 0.055)    # -X door wall
+        near_u_neg = (u <= -wall_u_lim + 0.055)   # +X wall
 
-        if near_left_wall or near_right_wall:
+        if (near_v_neg or near_v_pos or near_u_pos or near_u_neg) and not held_item.is_tabletop_item:
             target_rot = get_nearest_wall_angle(held_item.rotation_y)
             rot_diff = ((target_rot - held_item.rotation_y + 180.0) % 360.0) - 180.0
             if abs(rot_diff) <= 2.5:
@@ -156,40 +160,80 @@ def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, top_down
             margin_u, margin_v = get_item_wall_margins_uv(held_item, room)
             snapped_x, snapped_y = room.clamp_position(
                 snapped_x, snapped_y, top_down_mode=top_down_mode, w=w, h=h,
-                ground_offset_y=ground_off, margin_u=margin_u, margin_v=margin_v
+                ground_offset_y=ground_off, margin_u=margin_u, margin_v=margin_v,
+                ar_camera_mode=ar_camera_mode,
             )
             u, v = room.screen_to_room_uv(
-                snapped_x, snapped_y + ground_off, top_down_mode=top_down_mode, w=w, h=h
+                snapped_x, snapped_y + ground_off, top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode
             )
 
-        if near_left_wall:
-            orient_lbl = "YATAY" if int(round(target_rot)) in (125, 305) else "DİKEY"
-            p1 = room.room_uv_to_screen(-0.44, v, top_down_mode=top_down_mode, w=w, h=h)
-            p2 = room.room_uv_to_screen(0.44, v, top_down_mode=top_down_mode, w=w, h=h)
+            if near_v_neg or near_v_pos:
+                orient_lbl = "YATAY" if int(round(target_rot)) in (125, 305) else "DİKEY"
+                w_lbl = "PENCERE DUVARI" if near_v_neg else "ÖN DUVAR"
+                p1 = room.room_uv_to_screen(-0.44, v, top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode)
+                p2 = room.room_uv_to_screen(0.44, v, top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode)
+                guides.append({
+                    "type": "wall_3d", "from": p1, "to": p2, "is_center": True,
+                    "label": f"{w_lbl} ({orient_lbl} HİZALI)"
+                })
+
+            if near_u_pos or near_u_neg:
+                orient_lbl = "YATAY" if int(round(target_rot)) in (35, 215) else "DİKEY"
+                w_lbl = "KAPI DUVARI" if near_u_pos else "YAN DUVAR"
+                p1 = room.room_uv_to_screen(u, -0.44, top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode)
+                p2 = room.room_uv_to_screen(u, 0.44, top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode)
+                guides.append({
+                    "type": "wall_3d", "from": p1, "to": p2, "is_center": True,
+                    "label": f"{w_lbl} ({orient_lbl} HİZALI)"
+                })
+
+        # 2.5 Live Metric Laser Ruler (cm distances to closest wall & closest furniture)
+        g_pt = room.room_uv_to_screen(u, v, top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode)
+        dists = room.get_nearest_wall_distances_cm(u, v, margin_u=margin_u, margin_v=margin_v)
+        # Closest wall on U axis or V axis (only draw when not flush at 0 cm and within 190 cm)
+        wall_candidates = [
+            (dists["u_neg_cm"], (-0.49, v)),
+            (dists["u_pos_cm"], (0.49, v)),
+            (dists["v_neg_cm"], (u, -0.49)),
+            (dists["v_pos_cm"], (u, 0.49)),
+        ]
+        min_w_cm, (wu, wv) = min(wall_candidates, key=lambda x: x[0])
+        if 4 <= min_w_cm <= 190:
+            w_pt = room.room_uv_to_screen(wu, wv, top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode)
             guides.append({
-                "type": "wall_3d",
-                "from": p1,
-                "to": p2,
-                "is_center": True,
-                "label": f"SOL DUVAR ({orient_lbl} HİZALI)"
+                "type": "ruler", "from": g_pt, "to": w_pt, "is_wall": True,
+                "label": f"Duvar: {min_w_cm} cm"
             })
 
-        if near_right_wall:
-            orient_lbl = "YATAY" if int(round(target_rot)) in (35, 215) else "DİKEY"
-            p1 = room.room_uv_to_screen(u, -0.44, top_down_mode=top_down_mode, w=w, h=h)
-            p2 = room.room_uv_to_screen(u, 0.44, top_down_mode=top_down_mode, w=w, h=h)
+        # Nearest solid furniture clearance in cm
+        sz = room.current_size
+        best_nb = None
+        best_nb_cm = 220
+        for other in scene_items:
+            if other is held_item or other.is_floor_item or other.is_tabletop_item:
+                continue
+            o_off = other.get_ground_offset_y(top_down_mode=top_down_mode, pitch_deg=pitch_deg)
+            ou, ov = room.screen_to_room_uv(
+                other.pos[0], other.pos[1] + o_off, top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode
+            )
+            du_cm = (u - ou) * float(sz["w_m"]) * 100.0
+            dv_cm = (v - ov) * float(sz["d_m"]) * 100.0
+            dist_cm = int(round(math.hypot(du_cm, dv_cm)))
+            if 10 <= dist_cm < best_nb_cm:
+                best_nb_cm = dist_cm
+                best_nb = room.room_uv_to_screen(ou, ov, top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode)
+        if best_nb is not None:
             guides.append({
-                "type": "wall_3d",
-                "from": p1,
-                "to": p2,
-                "is_center": True,
-                "label": f"SAĞ DUVAR ({orient_lbl} HİZALI)"
+                "type": "ruler", "from": g_pt, "to": best_nb, "is_wall": False,
+                "label": f"{best_nb_cm} cm"
             })
 
     # 3. Check alignment with room center crosshair if close to center
     center_x, center_y = float(w // 2), float(int(h * 0.68))
     if room is not None:
-        center_x, center_y = room.room_uv_to_screen(0.0, 0.0, top_down_mode=top_down_mode, w=w, h=h)
+        center_x, center_y = room.room_uv_to_screen(
+            0.0, 0.0, top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode
+        )
 
     if snap_target_x is None and abs(snapped_x - center_x) <= snap_thresh and abs(snapped_y - center_y) <= 180.0:
         snapped_x = center_x
@@ -240,7 +284,7 @@ def update_scene_physics(scene_items):
                 if surf is it:
                     continue
                 sx1, sy1, sx2, sy2 = surf.get_footprint_rect()
-                pad = 14.0
+                pad = 22.0
                 if (sx1 - pad <= ix <= sx2 + pad) and (sy1 - pad <= iy <= sy2 + pad):
                     best_elev = max(best_elev, surf.get_surface_height_px())
             it.elevation_px = best_elev
@@ -319,6 +363,7 @@ def main():
     card_dwell_timer = DwellTimer(target_time=2.0, max_drift_px=36)
     menu_dwell_timer = DwellTimer(target_time=0.8, max_drift_px=32)
     toolbar_dwell_timer = DwellTimer(target_time=0.85, max_drift_px=30)
+    ar_cal_dwell_timer = DwellTimer(target_time=0.70, max_drift_px=28)
     trash_dwell_timer = DwellTimer(target_time=0.85, max_drift_px=45)
 
     held_item = None
@@ -335,6 +380,9 @@ def main():
     active_guides = []
     toolbar_buttons = []
     hovered_toolbar_btn = None
+    ar_cal_buttons = []
+    hovered_ar_btn = None
+    hovered_scene_item = None
 
     room = VirtualRoom()
     top_down_mode = False      # False = 3D Isometric Studio, True = 2D Top-Down Floor Plan
@@ -360,28 +408,145 @@ def main():
     scaling_cooldown_until = 0.0
     target_scale_item = None
 
+    def adjust_ar_calibration_preserving_items(d_pitch=0.0, d_cy=0.0, reset=False, w=1280, h=720):
+        """Adjusts Live AR floor pitch/height while keeping existing items anchored to their (u, v) floor positions."""
+        nonlocal status_message, status_type, status_timer
+        old_pitch = room.ar_pitch
+        uv_pts = [
+            room.screen_to_room_uv(
+                it.pos[0], it.pos[1] + it.get_ground_offset_y(top_down_mode=False, pitch_deg=old_pitch),
+                top_down_mode=False, w=w, h=h, ar_camera_mode=True
+            )
+            for it in scene_items
+        ]
+        if reset:
+            room.ar_pitch = 16.0
+            room.ar_cy_offset = 0.0
+        else:
+            room.adjust_ar_calibration(d_pitch=d_pitch, d_cy=d_cy)
+        new_pitch = room.ar_pitch
+        for it, (u, v) in zip(scene_items, uv_pts):
+            nx, ny = room.room_uv_to_screen(u, v, top_down_mode=False, w=w, h=h, ar_camera_mode=True)
+            it.pos[0] = float(nx)
+            it.pos[1] = float(ny - it.get_ground_offset_y(top_down_mode=False, pitch_deg=new_pitch))
+        status_message = f"AR KALİBRASYON: Eğim {int(room.ar_pitch)}° | Yükseklik {int(room.ar_cy_offset)}px"
+        status_type = "INFO"
+        status_timer = time.time()
+
+    def release_held_item(allow_trash=True, cursor_pt=None):
+        """Places or deletes the currently held item, keeping active selection and timers consistent."""
+        nonlocal held_item, grabbed_via_pinch, active_menu_item, menu_open
+        nonlocal status_message, status_type, status_timer
+        if held_item is None:
+            return
+        if allow_trash and trash_can.contains_point(cursor_pt):
+            deleted_name = held_item.name
+            if held_item in scene_items:
+                scene_items.remove(held_item)
+            if active_menu_item == held_item:
+                active_menu_item = scene_items[-1] if scene_items else None
+                menu_open = False
+            status_message = f"SİLİNDİ: {deleted_name} çöp kutusuna atıldı (Z ile geri alabilirsiniz)."
+        else:
+            dropped_cooldowns[held_item] = time.time()
+            status_message = f"YERLEŞTİRİLDİ: {held_item.name} odaya sabitlendi."
+        status_type = "SUCCESS"
+        status_timer = time.time()
+        held_item = None
+        grabbed_via_pinch = False
+        trash_dwell_timer.reset()
+
+    def apply_palette_button(btn_info, cursor_pt=None):
+        """Executes a customization palette button action (color, rotate, duplicate, delete, close)."""
+        nonlocal held_item, grabbed_via_pinch, active_menu_item, menu_open
+        nonlocal grabbed_at_time, offset_x, offset_y, status_message, status_type, status_timer
+        action = btn_info.get("action")
+        if action == "rotate":
+            history.push_undo(scene_items, room=room)
+            active_menu_item.update_transform(delta_rot=45)
+            status_message = f"{active_menu_item.name} 45° döndürüldü."
+            status_type = "INFO"
+        elif action == "duplicate":
+            history.push_undo(scene_items, room=room)
+            cloned = active_menu_item.clone(offset=(30, 20))
+            if cursor_pt is not None:
+                cloned.pos[0] = float(cursor_pt[0])
+                cloned.pos[1] = float(cursor_pt[1])
+            scene_items.append(cloned)
+            held_item = cloned
+            active_menu_item = cloned
+            grabbed_at_time = time.time()
+            grabbed_via_pinch = False
+            offset_x = 0.0
+            offset_y = 0.0
+            menu_open = False
+            status_message = f"KOPYALANDI: {cloned.name} çoğaltıldı - İstediğiniz yere bırakın."
+            status_type = "HOLDING"
+        elif action == "toggle_lock":
+            history.push_undo(scene_items, room=room)
+            active_menu_item.is_locked = not active_menu_item.is_locked
+            state_lbl = "KİLİTLENDİ" if active_menu_item.is_locked else "KİLİDİ AÇILDI"
+            status_message = f"{active_menu_item.name} {state_lbl}."
+            status_type = "SUCCESS"
+        elif action == "delete":
+            if active_menu_item.is_locked:
+                status_message = f"KİLİTLİ: {active_menu_item.name} silinmeden önce kilidini açın."
+                status_type = "WARNING"
+            else:
+                history.push_undo(scene_items, room=room)
+                deleted_name = active_menu_item.name
+                if active_menu_item in scene_items:
+                    scene_items.remove(active_menu_item)
+                active_menu_item = scene_items[-1] if scene_items else None
+                menu_open = False
+                status_message = f"SİLİNDİ: {deleted_name} menüden silindi (Z ile geri alabilirsiniz)."
+                status_type = "SUCCESS"
+        elif action == "close":
+            menu_open = False
+            status_message = "Ayar menüsü kapatıldı."
+            status_type = "INFO"
+        else:
+            history.push_undo(scene_items, room=room)
+            active_menu_item.custom_color = btn_info["bgr"]
+            status_message = f"Renk güncellendi: {btn_info['name']}"
+            status_type = "INFO"
+        status_timer = time.time()
+        menu_dwell_timer.reset()
+
     def trigger_toolbar_action(action_id, current_bg_canvas):
         nonlocal scene_items, held_item, active_menu_item, menu_open, top_down_mode, ar_camera_mode
         nonlocal active_preset, status_message, status_type, status_timer, grabbed_via_pinch
 
         if action_id == "view_toggle":
             old_top_down = top_down_mode
+            old_ar = ar_camera_mode
             ar_camera_mode = False
             top_down_mode = not top_down_mode
-            room.convert_scene_positions(scene_items, from_top_down=old_top_down, to_top_down=top_down_mode)
+            room.convert_scene_positions(
+                scene_items, from_top_down=old_top_down, to_top_down=top_down_mode,
+                from_ar=old_ar, to_ar=False
+            )
             mode_lbl = "2B Kuşbakışı Kat Planı" if top_down_mode else "3B İzometrik Stüdyo"
             status_message = f"GÖRÜNÜM DEĞİŞTİ: {mode_lbl} (Eşya konumları korundu)"
             status_type = "INFO"
             status_timer = time.time()
 
         elif action_id == "ar_toggle":
+            old_top_down = top_down_mode
+            old_ar = ar_camera_mode
             ar_camera_mode = not ar_camera_mode
             if ar_camera_mode:
-                if top_down_mode:
-                    room.convert_scene_positions(scene_items, from_top_down=True, to_top_down=False)
                 top_down_mode = False
+                room.convert_scene_positions(
+                    scene_items, from_top_down=old_top_down, to_top_down=False,
+                    from_ar=old_ar, to_ar=True
+                )
                 status_message = "CANLI AR KAMERA AKTİF: Gerçek odanıza 3B mobilya yerleştirin ([ / ] ile eğim ayarı)!"
             else:
+                room.convert_scene_positions(
+                    scene_items, from_top_down=old_top_down, to_top_down=False,
+                    from_ar=old_ar, to_ar=False
+                )
                 status_message = "3B SANAL STÜDYO AKTİF: Sanal mimari mekana dönüldü."
             status_type = "SUCCESS"
             status_timer = time.time()
@@ -402,10 +567,14 @@ def main():
 
         elif action_id == "room_size":
             history.push_undo(scene_items, room=room)
+            active_pitch = room.ar_pitch if ar_camera_mode else 16.0
             # Preserve normalized room coordinates (u, v) of each item's floor contact point across room size change
             uv_list = [
                 room.screen_to_room_uv(
-                    it.pos[0], it.pos[1] + it.get_ground_offset_y(top_down_mode=top_down_mode), top_down_mode=top_down_mode
+                    it.pos[0],
+                    it.pos[1] + it.get_ground_offset_y(top_down_mode=top_down_mode, pitch_deg=active_pitch),
+                    top_down_mode=top_down_mode,
+                    ar_camera_mode=ar_camera_mode,
                 )
                 for it in scene_items
             ]
@@ -414,12 +583,52 @@ def main():
             ratio = float(sz["scale"]) / float(old_sz["scale"])
             for it, (u, v) in zip(scene_items, uv_list):
                 it.scale = max(45.0, min(350.0, it.scale * ratio))
-                nx, ny = room.room_uv_to_screen(u, v, top_down_mode=top_down_mode)
+                nx, ny = room.room_uv_to_screen(u, v, top_down_mode=top_down_mode, ar_camera_mode=ar_camera_mode)
                 it.pos[0] = float(nx)
-                it.pos[1] = float(ny - it.get_ground_offset_y(top_down_mode=top_down_mode))
+                it.pos[1] = float(ny - it.get_ground_offset_y(top_down_mode=top_down_mode, pitch_deg=active_pitch))
             status_message = f"ODA BOYUTU: {sz['name']} (Mobilyalar odaya göre ölçeklendi)"
             status_type = "SUCCESS"
             status_timer = time.time()
+
+        elif action_id == "rotate_room":
+            history.push_undo(scene_items, room=room)
+            old_top_down = top_down_mode
+            if top_down_mode:
+                top_down_mode = False
+            active_pitch = room.ar_pitch if ar_camera_mode else 16.0
+            uv_list = [
+                room.screen_to_room_uv(
+                    it.pos[0],
+                    it.pos[1] + it.get_ground_offset_y(top_down_mode=old_top_down, pitch_deg=active_pitch),
+                    top_down_mode=old_top_down, ar_camera_mode=ar_camera_mode,
+                )
+                for it in scene_items
+            ]
+            new_yaw = room.cycle_view_angle(1)
+            for it, (u, v) in zip(scene_items, uv_list):
+                nx, ny = room.room_uv_to_screen(u, v, top_down_mode=False, ar_camera_mode=ar_camera_mode)
+                it.pos[0] = float(nx)
+                it.pos[1] = float(ny - it.get_ground_offset_y(top_down_mode=False, pitch_deg=active_pitch))
+            status_message = f"ODA DÖNDÜRÜLDÜ: Köşe {room.view_angle_idx + 1}/4 ({int(new_yaw)}°)"
+            status_type = "INFO"
+            status_timer = time.time()
+
+        elif action_id == "cycle_slot":
+            new_slot = history.cycle_slot()
+            status_message = f"KAYIT YUVASI DEĞİŞTİ: Slot {new_slot} aktif (KAYDET/YÜKLE hazır)"
+            status_type = "INFO"
+            status_timer = time.time()
+
+        elif action_id == "ar_pitch_down":
+            adjust_ar_calibration_preserving_items(d_pitch=-2.0)
+        elif action_id == "ar_pitch_up":
+            adjust_ar_calibration_preserving_items(d_pitch=2.0)
+        elif action_id == "ar_height_up":
+            adjust_ar_calibration_preserving_items(d_cy=-12.0)
+        elif action_id == "ar_height_dn":
+            adjust_ar_calibration_preserving_items(d_cy=12.0)
+        elif action_id == "ar_reset":
+            adjust_ar_calibration_preserving_items(reset=True)
 
         elif action_id in ("preset_salon", "preset_ofis", "preset_yatak"):
             preset_key = action_id.replace("preset_", "")
@@ -428,6 +637,10 @@ def main():
                 preset_key, models_dir, top_down_mode=top_down_mode, room=room
             )
             if new_items:
+                if ar_camera_mode and not top_down_mode:
+                    room.convert_scene_positions(
+                        new_items, from_top_down=False, to_top_down=False, from_ar=False, to_ar=True
+                    )
                 scene_items = new_items
                 held_item = None
                 grabbed_via_pinch = False
@@ -441,16 +654,21 @@ def main():
         elif action_id == "delete_item":
             target_del = held_item if held_item is not None else active_menu_item
             if target_del is not None and target_del in scene_items:
-                history.push_undo(scene_items, room=room)
-                deleted_name = target_del.name
-                scene_items.remove(target_del)
-                held_item = None
-                grabbed_via_pinch = False
-                menu_open = False
-                active_menu_item = scene_items[-1] if scene_items else None
-                status_message = f"SİLİNDİ: {deleted_name} sahneden kaldırıldı (Z ile geri alabilirsiniz)."
-                status_type = "SUCCESS"
-                status_timer = time.time()
+                if target_del.is_locked:
+                    status_message = f"KİLİTLİ: {target_del.name} silinmeden önce menüden kilidi açın."
+                    status_type = "WARNING"
+                    status_timer = time.time()
+                else:
+                    history.push_undo(scene_items, room=room)
+                    deleted_name = target_del.name
+                    scene_items.remove(target_del)
+                    held_item = None
+                    grabbed_via_pinch = False
+                    menu_open = False
+                    active_menu_item = scene_items[-1] if scene_items else None
+                    status_message = f"SİLİNDİ: {deleted_name} sahneden kaldırıldı (Z ile geri alabilirsiniz)."
+                    status_type = "SUCCESS"
+                    status_timer = time.time()
             else:
                 status_message = "SİL: Silinecek seçili bir eşya yok."
                 status_type = "WARNING"
@@ -527,7 +745,7 @@ def main():
                 status_timer = time.time()
 
         elif action_id == "snapshot":
-            snap_name = history.export_snapshot(current_bg_canvas, scene_items, top_down_mode=top_down_mode)
+            snap_name = history.export_snapshot(current_bg_canvas, scene_items, top_down_mode=top_down_mode, room=room)
             status_message = f"FOTOĞRAF ÇEKİLDİ: 'snapshots/{snap_name}' kaydedildi!"
             status_type = "SUCCESS"
             status_timer = time.time()
@@ -565,6 +783,8 @@ def main():
         dwell_progress = 0.0
         cursor_pos = None
         active_guides = []
+        hovered_scene_item = None
+        hovered_ar_btn = None
 
         def finish_left_hand_scaling(restore_secs=0.20):
             nonlocal is_scaling_mode, left_locked_item, prev_left_pt, prev_left_depth
@@ -649,16 +869,21 @@ def main():
                         else (held_item if held_item is not None else active_menu_item)
                     )
                     if chosen is not None and chosen in scene_items:
-                        history.push_undo(scene_items, room=room)
-                        left_locked_item = chosen
-                        active_menu_item = chosen
-                        is_scaling_mode = True
-                        prev_left_pt = left_ctrl_pt
-                        prev_left_depth = left_depth_sz
-                        left_transform_history = [(now_t, chosen.scale, chosen.rotation_y)]
-                        status_message = f"SOL EL SEÇİLDİ: {chosen.name} | Yukarı/Aşağı: Boyut, Sağ/Sol: Yön | Sabitlemek için 2. Çimdik"
-                        status_type = "HOLDING"
-                        status_timer = now_t
+                        if chosen.is_locked:
+                            status_message = f"KİLİTLİ: {chosen.name} boyut/yön kilitli (Menüden kilidi açabilirsiniz)."
+                            status_type = "WARNING"
+                            status_timer = now_t
+                        else:
+                            history.push_undo(scene_items, room=room)
+                            left_locked_item = chosen
+                            active_menu_item = chosen
+                            is_scaling_mode = True
+                            prev_left_pt = left_ctrl_pt
+                            prev_left_depth = left_depth_sz
+                            left_transform_history = [(now_t, chosen.scale, chosen.rotation_y)]
+                            status_message = f"SOL EL SEÇİLDİ: {chosen.name} | Yukarı/Aşağı: Boyut, Sağ/Sol: Yön | Sabitlemek için 2. Çimdik"
+                            status_type = "HOLDING"
+                            status_timer = now_t
                 else:
                     finish_left_hand_scaling(restore_secs=0.20)
 
@@ -734,6 +959,12 @@ def main():
                     if bx1 <= cursor_pos[0] <= bx2 and by1 <= cursor_pos[1] <= by2:
                         hovered_toolbar_btn = tb
                         break
+                if ar_camera_mode and hovered_toolbar_btn is None:
+                    for ab in ar_cal_buttons:
+                        bx1, by1, bx2, by2 = ab["bbox"]
+                        if bx1 <= cursor_pos[0] <= bx2 and by1 <= cursor_pos[1] <= by2:
+                            hovered_ar_btn = ab
+                            break
 
             if hovered_toolbar_btn is not None and held_item is None and not is_pinching:
                 cursor_state = "DWELL"
@@ -742,29 +973,23 @@ def main():
                 if t_trig:
                     trigger_toolbar_action(hovered_toolbar_btn["id"], base_bg)
                     toolbar_dwell_timer.reset()
+                ar_cal_dwell_timer.reset()
+            elif hovered_ar_btn is not None and held_item is None and not is_pinching:
+                cursor_state = "DWELL"
+                a_prog, a_trig = ar_cal_dwell_timer.update(cursor_pos, hovered_ar_btn["id"])
+                dwell_progress = a_prog
+                if a_trig:
+                    trigger_toolbar_action(hovered_ar_btn["id"], base_bg)
+                    ar_cal_dwell_timer.reset()
+                toolbar_dwell_timer.reset()
             else:
                 toolbar_dwell_timer.reset()
+                ar_cal_dwell_timer.reset()
 
             # Drag-and-Drop Release
             if pinch_released and held_item is not None and not is_scaling_active_or_cooldown:
                 if grabbed_via_pinch and (time.time() - grabbed_at_time >= 0.35):
-                    if trash_can.contains_point(cursor_pos):
-                        deleted_name = held_item.name
-                        if held_item in scene_items:
-                            scene_items.remove(held_item)
-                        if active_menu_item == held_item:
-                            active_menu_item = None
-                            menu_open = False
-                        status_message = f"SİLİNDİ: {deleted_name} çöp kutusuna atıldı."
-                        status_type = "SUCCESS"
-                        status_timer = time.time()
-                    else:
-                        dropped_cooldowns[held_item] = time.time()
-                        status_message = f"YERLEŞTİRİLDİ: {held_item.name} odaya sabitlendi."
-                        status_type = "SUCCESS"
-                        status_timer = time.time()
-                    held_item = None
-                    grabbed_via_pinch = False
+                    release_held_item(allow_trash=True, cursor_pt=cursor_pos)
                 else:
                     grabbed_via_pinch = False
 
@@ -786,7 +1011,10 @@ def main():
 
                     if c_trig:
                         history.push_undo(scene_items, room=room)
-                        spawn_pos = room.clamp_position(cursor_pos[0], cursor_pos[1], top_down_mode=top_down_mode, w=w, h=h)
+                        spawn_pos = room.clamp_position(
+                            cursor_pos[0], cursor_pos[1], top_down_mode=top_down_mode, w=w, h=h,
+                            ar_camera_mode=ar_camera_mode
+                        )
                         new_item = FurnitureItem(
                             hovered_card["name"],
                             hovered_card["obj_path"],
@@ -817,6 +1045,10 @@ def main():
                     trigger_toolbar_action(hovered_toolbar_btn["id"], base_bg)
                     toolbar_dwell_timer.reset()
 
+                elif hovered_ar_btn is not None and held_item is None:
+                    trigger_toolbar_action(hovered_ar_btn["id"], base_bg)
+                    ar_cal_dwell_timer.reset()
+
                 elif drawer.check_tab_click(cursor_pos):
                     drawer.toggle()
                     status_message = "Çekmece Açıldı" if drawer.is_open else "Çekmece Kapatıldı"
@@ -836,23 +1068,7 @@ def main():
                         status_timer = time.time()
 
                 elif held_item is not None:
-                    if trash_can.contains_point(cursor_pos):
-                        deleted_name = held_item.name
-                        if held_item in scene_items:
-                            scene_items.remove(held_item)
-                        if active_menu_item == held_item:
-                            active_menu_item = None
-                            menu_open = False
-                        status_message = f"SİLİNDİ: {deleted_name} çöp kutusuna atıldı."
-                        status_type = "SUCCESS"
-                        status_timer = time.time()
-                    else:
-                        dropped_cooldowns[held_item] = time.time()
-                        status_message = f"YERLEŞTİRİLDİ: {held_item.name} odaya sabitlendi."
-                        status_type = "SUCCESS"
-                        status_timer = time.time()
-                    held_item = None
-                    grabbed_via_pinch = False
+                    release_held_item(allow_trash=True, cursor_pt=cursor_pos)
 
                 elif held_item is None and not drawer.is_open:
                     clicked_menu_btn = None
@@ -864,53 +1080,21 @@ def main():
                                 break
 
                     if clicked_menu_btn is not None:
-                        action = clicked_menu_btn.get("action")
-                        if action == "rotate":
-                            history.push_undo(scene_items, room=room)
-                            active_menu_item.update_transform(delta_rot=45)
-                            status_message = f"{active_menu_item.name} 45° döndürüldü."
-                            status_type = "INFO"
-                        elif action == "duplicate":
-                            history.push_undo(scene_items, room=room)
-                            cloned = active_menu_item.clone(offset=(30, 20))
-                            cloned.pos[0] = float(cursor_pos[0])
-                            cloned.pos[1] = float(cursor_pos[1])
-                            scene_items.append(cloned)
-                            held_item = cloned
-                            active_menu_item = cloned
-                            grabbed_at_time = time.time()
-                            grabbed_via_pinch = False
-                            offset_x = 0.0
-                            offset_y = 0.0
-                            menu_open = False
-                            status_message = f"KOPYALANDI: {cloned.name} çoğaltıldı - İstediğiniz yere bırakın."
-                            status_type = "HOLDING"
-                        elif action == "delete":
-                            history.push_undo(scene_items, room=room)
-                            deleted_name = active_menu_item.name
-                            if active_menu_item in scene_items:
-                                scene_items.remove(active_menu_item)
-                            active_menu_item = scene_items[-1] if scene_items else None
-                            menu_open = False
-                            status_message = f"SİLİNDİ: {deleted_name} menüden silindi (Z ile geri alabilirsiniz)."
-                            status_type = "SUCCESS"
-                        elif action == "close":
-                            menu_open = False
-                            status_message = "Ayar menüsü kapatıldı."
-                            status_type = "INFO"
-                        else:
-                            history.push_undo(scene_items, room=room)
-                            active_menu_item.custom_color = clicked_menu_btn["bgr"]
-                            status_message = f"Renk güncellendi: {clicked_menu_btn['name']}"
-                            status_type = "INFO"
-                        status_timer = time.time()
-                        menu_dwell_timer.reset()
+                        apply_palette_button(clicked_menu_btn, cursor_pt=cursor_pos)
                     else:
                         clicked_item = None
                         for it in reversed(sort_scene_for_depth(scene_items)):
                             if it.contains_point(cursor_pos):
                                 clicked_item = it
                                 break
+
+                        if clicked_item:
+                            if clicked_item.is_locked:
+                                active_menu_item = clicked_item
+                                status_message = f"KİLİTLİ: {clicked_item.name} kilitli (Üzerinde bekleyip kilidi açabilirsiniz)."
+                                status_type = "WARNING"
+                                status_timer = time.time()
+                                clicked_item = None
 
                         if clicked_item:
                             if clicked_item in dropped_cooldowns:
@@ -948,24 +1132,14 @@ def main():
                         dwell_progress = del_prog
                         current_mode = f"SİLİNİYOR: {held_item.name} (%{int(del_prog * 100)})"
                         if del_trig:
-                            deleted_name = held_item.name
-                            if held_item in scene_items:
-                                scene_items.remove(held_item)
-                            if active_menu_item == held_item:
-                                active_menu_item = scene_items[-1] if scene_items else None
-                                menu_open = False
-                            held_item = None
-                            grabbed_via_pinch = False
-                            trash_dwell_timer.reset()
-                            status_message = f"SİLİNDİ: {deleted_name} silme alanına bırakıldı (Z ile geri alabilirsiniz)."
-                            status_type = "SUCCESS"
-                            status_timer = time.time()
+                            release_held_item(allow_trash=True, cursor_pt=cursor_pos)
                     else:
                         trash_dwell_timer.reset()
                         raw_x = cursor_pos[0] + offset_x
                         raw_y = cursor_pos[1] + offset_y
                         snapped_x, snapped_y, active_guides = compute_smart_alignment(
-                            raw_x, raw_y, held_item, scene_items, w, h, top_down_mode=top_down_mode, room=room
+                            raw_x, raw_y, held_item, scene_items, w, h,
+                            top_down_mode=top_down_mode, room=room, ar_camera_mode=ar_camera_mode
                         )
                         held_item.pos[0] = snapped_x
                         held_item.pos[1] = snapped_y
@@ -978,7 +1152,7 @@ def main():
                 item_dwell_timer.reset()
 
             # 6. HOVER & DWELL-TIME MENU INTERACTION
-            elif not is_pinching and not drawer.is_open and hovered_toolbar_btn is None:
+            elif not is_pinching and not drawer.is_open and hovered_toolbar_btn is None and hovered_ar_btn is None:
                 if menu_open and active_menu_item and active_menu_item in scene_items:
                     current_mode = f"AYAR MENÜSÜ ({active_menu_item.name})"
                     hovered_btn = None
@@ -994,47 +1168,7 @@ def main():
                         dwell_progress = btn_prog
 
                         if btn_trig:
-                            action = hovered_btn.get("action")
-                            if action == "rotate":
-                                history.push_undo(scene_items, room=room)
-                                active_menu_item.update_transform(delta_rot=45)
-                                status_message = f"{active_menu_item.name} 45° döndürüldü."
-                                status_type = "INFO"
-                            elif action == "duplicate":
-                                history.push_undo(scene_items, room=room)
-                                cloned = active_menu_item.clone(offset=(30, 20))
-                                cloned.pos[0] = float(cursor_pos[0])
-                                cloned.pos[1] = float(cursor_pos[1])
-                                scene_items.append(cloned)
-                                held_item = cloned
-                                active_menu_item = cloned
-                                grabbed_at_time = time.time()
-                                grabbed_via_pinch = False
-                                offset_x = 0.0
-                                offset_y = 0.0
-                                menu_open = False
-                                status_message = f"KOPYALANDI: {cloned.name} çoğaltıldı - İstediğiniz yere bırakın."
-                                status_type = "HOLDING"
-                            elif action == "delete":
-                                history.push_undo(scene_items, room=room)
-                                deleted_name = active_menu_item.name
-                                if active_menu_item in scene_items:
-                                    scene_items.remove(active_menu_item)
-                                active_menu_item = scene_items[-1] if scene_items else None
-                                menu_open = False
-                                status_message = f"SİLİNDİ: {deleted_name} menüden silindi (Z ile geri alabilirsiniz)."
-                                status_type = "SUCCESS"
-                            elif action == "close":
-                                menu_open = False
-                                status_message = "Ayar menüsü kapatıldı."
-                                status_type = "INFO"
-                            else:
-                                history.push_undo(scene_items, room=room)
-                                active_menu_item.custom_color = hovered_btn["bgr"]
-                                status_message = f"Renk güncellendi: {hovered_btn['name']}"
-                                status_type = "INFO"
-                            status_timer = time.time()
-                            menu_dwell_timer.reset()
+                            apply_palette_button(hovered_btn, cursor_pt=cursor_pos)
                     else:
                         menu_dwell_timer.reset()
                         cursor_state = "HOVER"
@@ -1075,6 +1209,8 @@ def main():
             card_dwell_timer.reset()
             menu_dwell_timer.reset()
             toolbar_dwell_timer.reset()
+            ar_cal_dwell_timer.reset()
+            trash_dwell_timer.reset()
 
         if status_type in ["SUCCESS", "WARNING"] and time.time() - status_timer > 3.5:
             status_message = "SAĞ EL: İmleç/Tut/Taşı | SOL EL (Çimdik): Yukarı/Aşağı Boyut, Sağa/Sola 360° Yön"
@@ -1092,14 +1228,23 @@ def main():
             UIOverlay.draw_alignment_guides(display_frame, active_guides)
 
         # 1. Render all placed 3D Furniture Items in multi-layer depth order
+        active_pitch = room.ar_pitch if ar_camera_mode else 16.0
         sorted_scene = sort_scene_for_depth(scene_items)
         for it in sorted_scene:
             it.is_grabbed = (held_item == it) or (is_scaling_mode and target_scale_item == it)
-            it.render(display_frame, top_down_mode=top_down_mode)
+            it.render(
+                display_frame,
+                top_down_mode=top_down_mode,
+                target_pitch=active_pitch,
+                room_yaw=room.camera_yaw,
+                show_lock_badge=(it == hovered_scene_item or it == active_menu_item),
+            )
 
         # 2. Render Customization Menu if open
         if menu_open and active_menu_item and active_menu_item in scene_items:
-            active_menu_buttons = UIOverlay.draw_palette_menu(display_frame, active_menu_item.pos)
+            active_menu_buttons = UIOverlay.draw_palette_menu(
+                display_frame, active_menu_item.pos, is_locked=active_menu_item.is_locked
+            )
 
         # 3. Render Trash Can
         is_trash_hovered = trash_can.contains_point(cursor_pos) if (held_item is not None) else False
@@ -1134,8 +1279,16 @@ def main():
             can_redo=(len(history.redo_stack) > 0),
             room=room,
             ar_camera_mode=ar_camera_mode,
-            active_slot=history.active_slot
+            active_slot=history.active_slot,
+            show_pip_camera=show_pip_camera,
         )
+
+        if ar_camera_mode and not drawer.is_open:
+            ar_cal_buttons, _ = UIOverlay.draw_ar_calibration_bar(display_frame, room, cursor_pos=cursor_pos)
+        else:
+            ar_cal_buttons = []
+
+        UIOverlay.draw_room_summary_badge(display_frame, scene_items, room, drawer_open=drawer.is_open)
 
         # 7. Render PIP Camera Monitor in Corner
         if show_pip_camera and not ar_camera_mode:
@@ -1175,6 +1328,8 @@ def main():
             trigger_toolbar_action("room_wall", base_bg)
         elif key in (ord('b'), ord('B')):
             trigger_toolbar_action("room_size", base_bg)
+        elif key in (ord('g'), ord('G')):
+            trigger_toolbar_action("rotate_room", base_bg)
         elif key in (ord('z'), ord('Z')):
             trigger_toolbar_action("undo", base_bg)
         elif key in (ord('y'), ord('Y')):
@@ -1198,20 +1353,20 @@ def main():
                 drawer.page_next()
         elif key == ord('['):
             if ar_camera_mode:
-                room.adjust_ar_calibration(d_pitch=-2.0)
-                status_message = f"AR ZEMİN EĞİMİ: {int(room.ar_pitch)}°"
-                status_type = "INFO"
-                status_timer = time.time()
+                adjust_ar_calibration_preserving_items(d_pitch=-2.0, w=w, h=h)
             elif drawer.is_open:
                 drawer.page_prev()
         elif key == ord(']'):
             if ar_camera_mode:
-                room.adjust_ar_calibration(d_pitch=2.0)
-                status_message = f"AR ZEMİN EĞİMİ: {int(room.ar_pitch)}°"
-                status_type = "INFO"
-                status_timer = time.time()
+                adjust_ar_calibration_preserving_items(d_pitch=2.0, w=w, h=h)
             elif drawer.is_open:
                 drawer.page_next()
+        elif key in (ord('w'), ord('W')):
+            if ar_camera_mode:
+                adjust_ar_calibration_preserving_items(d_cy=-12.0, w=w, h=h)
+        elif key in (ord('n'), ord('N')):
+            if ar_camera_mode:
+                adjust_ar_calibration_preserving_items(d_cy=12.0, w=w, h=h)
         elif key in (ord('k'), ord('K')):
             target_it = held_item if held_item else active_menu_item
             if target_it and target_it in scene_items:
@@ -1263,24 +1418,7 @@ def main():
         elif key == 32:  # SPACE key
             if is_scaling_mode:
                 finish_left_hand_scaling(restore_secs=0.20)
-            if held_item is not None:
-                if trash_can.contains_point(cursor_pos):
-                    deleted_name = held_item.name
-                    if held_item in scene_items:
-                        scene_items.remove(held_item)
-                    if active_menu_item == held_item:
-                        active_menu_item = None
-                        menu_open = False
-                    status_message = f"SİLİNDİ: {deleted_name} çöp kutusuna atıldı."
-                    status_type = "SUCCESS"
-                    status_timer = time.time()
-                else:
-                    dropped_cooldowns[held_item] = time.time()
-                    status_message = f"YERLEŞTİRİLDİ: {held_item.name} odaya sabitlendi."
-                    status_type = "SUCCESS"
-                    status_timer = time.time()
-                held_item = None
-                grabbed_via_pinch = False
+            release_held_item(allow_trash=True, cursor_pt=cursor_pos)
         elif key in (8, 127, ord('x'), ord('X')):  # Backspace, Delete, or X key -> Delete held or active item
             trigger_toolbar_action("delete_item", base_bg)
 
