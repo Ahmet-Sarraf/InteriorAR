@@ -140,6 +140,8 @@ EXACT_TURKISH_NAMES = {
     "toilet": "Klozet",
     "toiletSquare": "Modern Kare Klozet",
     "trashcan": "Çöp Kovası",
+    "wallClock": "Duvar Saati",
+    "wallPainting": "Modern Duvar Tablosu",
     "washer": "Çamaşır Makinesi",
     "washerDryerStacked": "Çamaşır & Kurutma Kulesi",
 }
@@ -238,6 +240,12 @@ TRANSLATIONS = {
 }
 
 
+def normalize_search_text(text):
+    """Normalizes Turkish/Unicode text to lowercase ASCII for forgiving catalog search."""
+    trans = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
+    return str(text).translate(trans).lower().strip()
+
+
 def format_turkish_name(raw_name):
     """Returns exact natural Turkish name or translates camelCase terms into Turkish."""
     if raw_name in EXACT_TURKISH_NAMES:
@@ -294,8 +302,10 @@ def determine_scale(raw_name):
         if 'table' in lower or 'wall' in lower or 'ceiling' in lower:
             return 78.0
         return 142.0
-    elif any(k in lower for k in ['plantsmall', 'pillow', 'radio', 'toaster', 'laptop', 'computer', 'books', 'bear', 'speakersmall', 'blender', 'coffeemachine', 'microwave']):
+    elif any(k in lower for k in ['plantsmall', 'pillow', 'radio', 'toaster', 'laptop', 'computer', 'books', 'bear', 'speakersmall', 'blender', 'coffeemachine', 'microwave', 'wallclock']):
         return 72.0
+    elif 'wallpainting' in lower:
+        return 108.0
     elif any(k in lower for k in ['sink', 'toilet', 'trashcan', 'cardboard']):
         return 98.0
     elif 'television' in lower:
@@ -363,11 +373,24 @@ class AssetCatalog:
                 "scale": scale
             })
 
-    def get_items(self, category="TÜMÜ"):
-        """Returns items filtered by category."""
+    def get_items(self, category="TÜMÜ", query=""):
+        """Returns items filtered by category and optional Turkish-tolerant search query."""
         if not category or category in ("TÜMÜ", "TUMU"):
-            return self.all_items
-        return [it for it in self.all_items if it["category"] == category]
+            items = self.all_items
+        else:
+            items = [it for it in self.all_items if it["category"] == category]
+
+        q_norm = normalize_search_text(query)
+        if not q_norm:
+            return items
+
+        tokens = q_norm.split()
+        matched = []
+        for it in items:
+            haystack = normalize_search_text(f"{it['name']} {it['id']} {it['category']}")
+            if all(tok in haystack for tok in tokens):
+                matched.append(it)
+        return matched
 
     def get_thumbnail(self, item, size=(58, 58)):
         """Returns cached resized thumbnail image with alpha channel."""

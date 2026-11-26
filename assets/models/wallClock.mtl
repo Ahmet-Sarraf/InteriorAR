@@ -1,0 +1,8 @@
+newmtl frameWood
+Kd 0.55 0.34 0.18
+
+newmtl metalDial
+Kd 0.94 0.94 0.92
+
+newmtl metalHand
+Kd 0.14 0.16 0.20

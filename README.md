@@ -49,8 +49,35 @@ InteriorAR/
 
 ---
 
+## 🛠️ Kurulum ve Çalıştırma
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+./run.sh
+```
+
+Web kamerası olmayan ortamlarda veya doğrudan fare ile kullanmak için:
+
+```bash
+python3 main.py --no-camera
+```
+
+Otomatik testleri çalıştırmak için:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+---
+
 ## 🕹️ Kontroller ve Kısayollar
 
+* **Fare Kontrolü (Kamerasız veya El Algılanmadığında Otomatik Aktif):**
+  * `SOL TIK (Sürükle veya Tıkla)`: Mobilyayı tutar/taşır, üst araç çubuğu ve çekmece butonlarını tetikler
+  * `SAĞ TIK`: Mobilya üzerinde Renk / 45° Döndürme / Duvara As / +Kopyala menüsünü açar
+  * `FARE TEKERLEĞİ`: Seçili veya tutulan mobilyayı büyütür/küçültür; çekmece açıkken kartları kaydırır
 * **Hava Faresi (Sağ El & Sol El Görev Ayrımı):**
   * `SAĞ EL (İşaret Parmağı)`: Ekranda ana fare imlecini hareket ettirir
   * `SAĞ EL (1. Çimdik)`: Mobilyayı tutar ve sürükler (duvarlarla ve diğer eşyalarla akıllı hizalanır)
@@ -66,9 +93,12 @@ InteriorAR/
   * `Z` / `Y`: Son işlemi **Geri Al - Undo (`Z`)** / **İleri Al - Redo (`Y`)**
   * `S` / `L` / `TAB`: Tasarımı **Kaydet (`S`)** / **Yükle (`L`)** / Kayıt Yuvası Değiştir (`TAB`: Slot 1-3)
   * `F`: Arayüzsüz **Temiz Fotoğraf Çıktısı (Snapshot)** al (`snapshots/` klasörüne kaydeder)
+  * `M`: Sahnedeki **Malzeme & Eşya Listesini (CSV)** dışa aktar (`exports/` klasörüne kaydeder)
+  * `/`: Mobilya çekmecesinde **Canlı Arama** modunu aç
   * `K`: Seçili veya tutulan mobilyayı **kopyala / çoğalt**
   * `D` / `,` / `.`: Mobilya çekmecesini aç-kapat (`D`) / Önceki-Sonraki sayfa (`,` ve `.`)
   * `V`: Sağ üstteki küçük kamera monitörünü aç / kapat
   * `R` / `+` / `-` / `C`: 45° döndür (`R`) / Büyüt-Küçült (`+`/`-`) / Renk değiştir (`C`)
+  * `H`: Seçili/tutulan eşyayı **Duvara As / Zemine İndir** (`is_wall_item` geçişi)
   * `SPACE`: Tutulan mobilyayı bırak / sabitle
   * `Q` veya `ESC`: Çıkış

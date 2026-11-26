@@ -20,7 +20,7 @@ TABLETOP_KEYWORDS = (
     "books", "lamproundtable", "lampsquaretable", "toaster",
     "kitchencoffeemachine", "kitchenblender", "kitchenmicrowave",
     "radio", "speakersmall", "plantsmall", "pillow", "bear",
-    "television",
+    "televisionantenna", "televisionmodern", "televisionvintage",
 )
 
 SURFACE_PROVIDER_KEYWORDS = (
@@ -31,7 +31,8 @@ SURFACE_PROVIDER_KEYWORDS = (
 
 WALL_MOUNT_KEYWORDS = (
     "lampwall", "bathroommirror", "hoodlarge", "hoodmodern",
-    "kitchencabinetupper",
+    "kitchencabinetupper", "wallclock", "wallpainting", "clock",
+    "painting", "walldecor",
 )
 
 CEILING_MOUNT_KEYWORDS = (
@@ -141,6 +142,7 @@ class OBJModel:
             self.face_normals = np.zeros((0, 3), dtype=np.float32)
             self.face_base_colors = np.zeros((0, 3), dtype=np.float32)
             self.face_paintable = np.zeros((0,), dtype=bool)
+            self.face_specular = np.zeros((0,), dtype=bool)
             return
 
         centroids = np.empty((num_faces, 3), dtype=np.float32)
@@ -168,6 +170,7 @@ class OBJModel:
         self.face_normals = normals
         self.face_base_colors = base_colors
         self.face_paintable = paintable
+        self.face_specular = ~paintable
 
 
 def get_cached_model(obj_path):
@@ -196,6 +199,7 @@ class FurnitureItem:
         self.custom_color = None                           # (B, G, R) override for primary material
         self.is_grabbed = False
         self.is_colliding = False
+        self.obstruction_warning = None
         self.is_locked = False
         self.bounding_box = (0, 0, 0, 0)                   # (x1, y1, x2, y2) visual screen bounds
         self.footprint_box = (0, 0, 0, 0)                  # (fx1, fy1, fx2, fy2) floor footprint bounds
@@ -204,7 +208,8 @@ class FurnitureItem:
         self.asset_id = base_fname
         self.is_floor_item = ('rug' in base_fname or (base_fname.startswith('floor') and 'lamp' not in base_fname))
         self.is_tabletop_item = any(k in base_fname for k in TABLETOP_KEYWORDS)
-        self.is_wall_item = any(k in base_fname for k in WALL_MOUNT_KEYWORDS) or (base_fname == "coatrack")
+        self._default_wall_item = any(k in base_fname for k in WALL_MOUNT_KEYWORDS) or (base_fname == "coatrack")
+        self.is_wall_item = self._default_wall_item
         self.is_ceiling_item = any(k in base_fname for k in CEILING_MOUNT_KEYWORDS)
         self.is_surface_provider = (
             not self.is_tabletop_item
@@ -243,6 +248,18 @@ class FurnitureItem:
         dy = float(self.model.dimensions[1])
         return 0.5 * dy * self.scale * math.cos(math.radians(float(pitch_deg)))
 
+    def get_metric_dimensions_cm(self, room=None):
+        """
+        Returns calibrated physical dimensions (width_cm, depth_cm, height_cm)
+        of this item in centimeters relative to the active VirtualRoom dimensions.
+        """
+        dx, dy, dz = getattr(self.model, "dimensions", (0.7, 0.7, 0.7))
+        cm_per_px = room.get_cm_per_3d_px() if room is not None else 0.80
+        w_cm = max(10, int(round(float(dx) * float(self.scale) * cm_per_px)))
+        d_cm = max(10, int(round(float(dz) * float(self.scale) * cm_per_px)))
+        h_cm = max(10, int(round(float(dy) * float(self.scale) * cm_per_px)))
+        return w_cm, d_cm, h_cm
+
     def get_surface_height_px(self):
         """Returns pixel height of this furniture item's top surface for stacking tabletop objects."""
         if not hasattr(self.model, "dimensions"):
@@ -261,6 +278,7 @@ class FurnitureItem:
             "scale": float(self.scale),
             "rotation_y": float(self.rotation_y),
             "elevation_px": float(self.elevation_px),
+            "is_wall_item": bool(self.is_wall_item),
             "is_locked": bool(self.is_locked),
             "custom_color": list(self.custom_color) if self.custom_color is not None else None
         }
@@ -278,6 +296,8 @@ class FurnitureItem:
         item.rotation_y = float(data.get("rotation_y", 215.0))
         item.rotation_x = 89.0 if top_down_mode else 16.0
         item.is_locked = bool(data.get("is_locked", False))
+        if "is_wall_item" in data:
+            item.is_wall_item = bool(data["is_wall_item"])
         if "elevation_px" in data:
             item.elevation_px = float(data["elevation_px"])
         if data.get("custom_color") is not None:
@@ -290,6 +310,7 @@ class FurnitureItem:
         copied = FurnitureItem(self.name, self.obj_path, initial_pos=new_pos, initial_scale=self.scale)
         copied.rotation_y = self.rotation_y
         copied.rotation_x = self.rotation_x
+        copied.is_wall_item = self.is_wall_item
         copied.elevation_px = self.elevation_px
         copied.custom_color = self.custom_color
         return copied
@@ -354,34 +375,21 @@ class FurnitureItem:
         self.scale = max(45.0, min(350.0, self.scale + delta_scale))
         self.rotation_y = (self.rotation_y + delta_rot) % 360.0
 
-    def render(self, frame, draw_wireframe=False, top_down_mode=False, target_pitch=16.0, room_yaw=215.0, show_lock_badge=False):
-        """
-        Renders the 3D model onto the frame using vectorized NumPy transformations,
-        back-face culling, convex-hull contact shadow, elevation offset, and smooth 3D <-> 2D transition.
-        """
-        if len(self.model.vertices) == 0 or len(self.model.faces) == 0:
-            return
-
-        h, w = frame.shape[:2]
-
-        # Smoothly animate camera pitch between 3D Studio / AR pitch and Top-Down 2D Floor Plan (89 deg)
+    def _compute_frame_transform(self, frame_shape, top_down_mode=False, target_pitch=16.0, room_yaw=215.0):
+        """Updates pitch smoothing and projects model vertices to 2D screen space."""
+        h, w = frame_shape[:2]
         base_pitch = float(target_pitch)
         target_rx = 89.0 if top_down_mode else base_pitch
         self.rotation_x = 0.78 * self.rotation_x + 0.22 * target_rx
 
-        # Smoothly scale vertical elevation offset (full in 3D/AR view, 0 in 2D top-down plan)
         pitch_span = max(1.0, 89.0 - base_pitch)
         plan_blend = max(0.0, min(1.0, (89.0 - self.rotation_x) / pitch_span))
         eff_elev_y = float(self.elevation_px) * plan_blend
-
-        # In 3D Studio, room walls orbit at room_yaw (default 215 deg); in 2D CAD Blueprint, room is axis-aligned (180 deg).
         eff_yaw_deg = (self.rotation_y + plan_blend * (float(room_yaw) - 215.0)) - (1.0 - plan_blend) * 35.0
 
-        # Rotation matrices
         rad_y = np.radians(eff_yaw_deg)
         rad_x = np.radians(self.rotation_x)
 
-        # Ry (yaw)
         cos_y, sin_y = float(np.cos(rad_y)), float(np.sin(rad_y))
         Ry = np.array([
             [cos_y, 0.0, sin_y],
@@ -389,7 +397,6 @@ class FurnitureItem:
             [-sin_y, 0.0, cos_y]
         ], dtype=np.float32)
 
-        # Rx (pitch)
         cos_x, sin_x = float(np.cos(rad_x)), float(np.sin(rad_x))
         Rx = np.array([
             [1.0, 0.0, 0.0],
@@ -398,16 +405,11 @@ class FurnitureItem:
         ], dtype=np.float32)
 
         R = Rx @ Ry
-
-        # Rotate vertices in right-handed 3D space (+X right, +Y up, +Z towards viewer)
         rot_v = self.model.vertices @ R.T
-
-        # Project to 2D screen space (invert Y because screen Y goes down, subtract elevation)
         screen_x = rot_v[:, 0] * self.scale + self.pos[0]
         screen_y = -rot_v[:, 1] * self.scale + self.pos[1] - eff_elev_y
         screen_pts = np.column_stack((screen_x, screen_y)).astype(np.int32)
 
-        # Update visual bounding box
         x1 = max(0, int(np.min(screen_x)))
         y1 = max(0, int(np.min(screen_y)))
         x2 = min(w, int(np.max(screen_x)))
@@ -415,8 +417,194 @@ class FurnitureItem:
         self.bounding_box = (x1, y1, x2, y2)
 
         is_plan_view = (self.rotation_x > 55.0)
+        return R, Ry, Rx, cos_x, sin_x, rad_y, eff_elev_y, is_plan_view, screen_pts
 
-        # 1. Vectorized Back-Face Culling & Painter's Algorithm Depth Sorting
+    def _compute_shadow_and_footprint(self, frame, R, cos_x, eff_elev_y, is_plan_view, draw_shadow=True):
+        """Updates ground footprint_box and renders a dual-layer soft contact shadow in 3D view."""
+        h, w = frame.shape[:2]
+        x1, y1, x2, y2 = self.bounding_box
+        if self.is_floor_item or not hasattr(self.model, "dimensions"):
+            self.footprint_box = (float(x1), float(y1), float(x2), float(y2))
+            return
+
+        if self.model.base_hull_3d is not None:
+            base_ring = self.model.base_hull_3d
+        else:
+            dx, dy, dz = self.model.dimensions
+            y_floor = -float(dy) * 0.5
+            hx, hz = float(dx) * 0.48, float(dz) * 0.48
+            base_ring = np.array([
+                [-hx, y_floor, -hz], [hx, y_floor, -hz],
+                [hx, y_floor, hz], [-hx, y_floor, hz]
+            ], dtype=np.float32)
+
+        rot_sh = base_ring @ R.T
+        sh_x = rot_sh[:, 0] * self.scale + self.pos[0]
+        sh_y = -rot_sh[:, 1] * self.scale + self.pos[1] - eff_elev_y + (5.0 if self.is_grabbed else 2.0)
+        sh_pts = np.column_stack((sh_x, sh_y)).astype(np.int32)
+
+        y_floor_val = -float(self.model.dimensions[1]) * 0.5
+        center_y_shift = -cos_x * y_floor_val * self.scale
+        fx1 = float(np.min(sh_x))
+        fy1 = float(np.min(-rot_sh[:, 1] * self.scale + self.pos[1] - center_y_shift))
+        fx2 = float(np.max(sh_x))
+        fy2 = float(np.max(-rot_sh[:, 1] * self.scale + self.pos[1] - center_y_shift))
+        self.footprint_box = (fx1, fy1, fx2, fy2)
+
+        if not draw_shadow or is_plan_view:
+            return
+
+        # Dual-layer soft ambient contact shadow (penumbra + core)
+        sx1 = max(0, int(np.min(sh_x)) - 10)
+        sy1 = max(0, int(np.min(sh_y)) - 8)
+        sx2 = min(w, int(np.max(sh_x)) + 12)
+        sy2 = min(h, int(np.max(sh_y)) + 10)
+        if sx2 > sx1 and sy2 > sy1:
+            roi = frame[sy1:sy2, sx1:sx2]
+            local_pts = sh_pts - np.array([[sx1, sy1]], dtype=np.int32)
+            # Subtle penumbra offset away from upper-right key/window light
+            penumbra_pts = local_pts + np.array([[3, 2]], dtype=np.int32)
+            sh_overlay = roi.copy()
+            sh_col = (15, 15, 95) if (self.is_grabbed and self.is_colliding) else (10, 12, 16)
+            cv2.fillPoly(sh_overlay, [penumbra_pts], sh_col, lineType=cv2.LINE_AA)
+            cv2.addWeighted(sh_overlay, 0.14 if self.is_grabbed else 0.18, roi, 0.86 if self.is_grabbed else 0.82, 0, roi)
+
+            core_overlay = roi.copy()
+            cv2.fillPoly(core_overlay, [local_pts], sh_col, lineType=cv2.LINE_AA)
+            alpha_core = 0.20 if self.is_grabbed else 0.28
+            cv2.addWeighted(core_overlay, alpha_core, roi, 1.0 - alpha_core, 0, roi)
+            if self.is_grabbed:
+                outline_col = (40, 60, 255) if self.is_colliding else (0, 220, 255)
+                cv2.polylines(roi, [local_pts], True, outline_col, 1, lineType=cv2.LINE_AA)
+
+    def _shade_visible_faces(self, rot_normals_room, rot_normals_cam, visible_indices):
+        """Applies 3-point studio lighting (key + warm window fill + hemisphere AO + specular sheen)."""
+        n_room = rot_normals_room[visible_indices]
+        n_cam = rot_normals_cam[visible_indices]
+
+        key_dir = np.array([0.35, 0.82, 0.45], dtype=np.float32)
+        key_dir /= float(np.linalg.norm(key_dir))
+        fill_dir = np.array([-0.25, 0.30, 0.92], dtype=np.float32)
+        fill_dir /= float(np.linalg.norm(fill_dir))
+        half_vec = np.array([0.22, 0.55, 0.80], dtype=np.float32)
+        half_vec /= float(np.linalg.norm(half_vec))
+
+        key_diff = np.clip(n_room @ key_dir, 0.0, 1.0)
+        fill_diff = np.clip(n_room @ fill_dir, 0.0, 1.0)
+        hemi_ao = 0.38 + 0.14 * np.clip(n_room[:, 1], -0.5, 1.0)
+
+        colors = self.model.face_base_colors[visible_indices].copy()
+        if self.custom_color is not None:
+            paint_mask = self.model.face_paintable[visible_indices]
+            colors[paint_mask] = self.custom_color
+
+        # Combine directional key + warm window bounce + hemisphere ambient
+        light_rgb = (
+            hemi_ao[:, np.newaxis]
+            + 0.54 * key_diff[:, np.newaxis]
+            + 0.14 * fill_diff[:, np.newaxis] * np.array([[0.90, 0.96, 1.04]], dtype=np.float32)  # subtle warm BGR
+        )
+        shaded = colors * np.clip(light_rgb, 0.32, 1.08)
+
+        # Subtle Blinn-Phong specular highlight on metallic/glass faces
+        if hasattr(self.model, "face_specular"):
+            spec_mask = self.model.face_specular[visible_indices]
+            if np.any(spec_mask):
+                spec_pow = (np.clip(n_cam[spec_mask] @ half_vec, 0.0, 1.0) ** 14) * 52.0
+                shaded[spec_mask] += spec_pow[:, np.newaxis]
+
+        return np.clip(shaded, 0, 255).astype(np.uint8)
+
+    def _draw_overlays_and_badges(self, frame, is_plan_view, rad_y, show_lock_badge=False, room=None):
+        """Renders 3D lock/warning/metric badges or 2D CAD overlay tags."""
+        h, w = frame.shape[:2]
+        x1, y1, x2, y2 = self.bounding_box
+
+        # 4.5 Collision, Architectural Obstruction, Lock, or Elevation Badge in 3D view
+        if self.is_locked and (show_lock_badge or self.is_grabbed) and not is_plan_view:
+            lock_tag = "KİLİTLİ"
+            (tw, th), _ = get_text_size(lock_tag, 0.34, 1)
+            tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
+            ty = max(65, y1 - 8)
+            cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (30, 52, 82), -1)
+            cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (80, 185, 255), 1, cv2.LINE_AA)
+            put_text(frame, lock_tag, (tx, ty), 0.34, (130, 220, 255), 1)
+        elif self.obstruction_warning and not is_plan_view:
+            warn_tag = self.obstruction_warning
+            (tw, th), _ = get_text_size(warn_tag, 0.36, 2)
+            tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
+            ty = max(65, y1 - 8)
+            cv2.rectangle(frame, (tx - 6, ty - th - 4), (tx + tw + 6, ty + 4), (15, 65, 165), -1)
+            cv2.rectangle(frame, (tx - 6, ty - th - 4), (tx + tw + 6, ty + 4), (40, 160, 255), 1, cv2.LINE_AA)
+            put_text(frame, warn_tag, (tx, ty), 0.36, (255, 255, 255), 2)
+        elif self.is_grabbed and not is_plan_view:
+            if self.is_colliding:
+                warn_tag = "ÇARPIŞMA UYARISI!"
+                (tw, th), _ = get_text_size(warn_tag, 0.38, 2)
+                tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
+                ty = max(65, y1 - 8)
+                cv2.rectangle(frame, (tx - 6, ty - th - 4), (tx + tw + 6, ty + 4), (20, 25, 160), -1)
+                cv2.rectangle(frame, (tx - 6, ty - th - 4), (tx + tw + 6, ty + 4), (60, 80, 255), 1, cv2.LINE_AA)
+                put_text(frame, warn_tag, (tx, ty), 0.38, (255, 255, 255), 2)
+            elif self.elevation_px > 5.0 and self.is_tabletop_item and not self.is_wall_item:
+                elev_tag = "ÜST YÜZEYDE"
+                (tw, th), _ = get_text_size(elev_tag, 0.34, 1)
+                tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
+                ty = max(65, y1 - 8)
+                cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (20, 55, 35), -1)
+                put_text(frame, elev_tag, (tx, ty), 0.34, (120, 255, 180), 1)
+            else:
+                w_cm, d_cm, h_cm = self.get_metric_dimensions_cm(room)
+                dim_tag = f"{w_cm}x{d_cm}x{h_cm} cm"
+                (tw, th), _ = get_text_size(dim_tag, 0.33, 1)
+                tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
+                ty = max(65, y1 - 8)
+                cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (20, 28, 38), -1)
+                cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (0, 210, 240), 1, cv2.LINE_AA)
+                put_text(frame, dim_tag, (tx, ty), 0.33, (170, 240, 255), 1)
+
+        # 5. Architectural CAD Overlay in Top-Down 2D Floor Plan Mode
+        if is_plan_view and x2 > x1 and y2 > y1:
+            if self.is_grabbed and self.is_colliding:
+                box_col = (40, 60, 255)
+            elif self.obstruction_warning:
+                box_col = (40, 160, 255)
+            elif self.is_grabbed:
+                box_col = (0, 255, 255)
+            else:
+                box_col = (180, 210, 230)
+            cv2.rectangle(frame, (x1 - 2, y1 - 2), (x2 + 2, y2 + 2), box_col, 1, lineType=cv2.LINE_AA)
+
+            cx, cy = int(self.pos[0]), int(self.pos[1])
+            front_dx = -math.sin(rad_y)
+            front_dy = -math.cos(rad_y)
+            arrow_len = max(18, int(min(x2 - x1, y2 - y1) * 0.42))
+            tip_x = int(cx + front_dx * arrow_len)
+            tip_y = int(cy + front_dy * arrow_len)
+            cv2.arrowedLine(frame, (cx, cy), (tip_x, tip_y), (0, 230, 255), 2, cv2.LINE_AA, tipLength=0.32)
+
+            w_cm, d_cm, _ = self.get_metric_dimensions_cm(room)
+            tag = f"{w_cm}x{d_cm}cm | {int(self.rotation_y) % 360}°"
+            if self.obstruction_warning:
+                tag = f"{self.obstruction_warning} ({w_cm}x{d_cm}cm)"
+            (tw, th), _ = get_text_size(tag, 0.34, 1)
+            tx = max(6, min(w - tw - 6, cx - tw // 2))
+            ty = min(h - 8, y2 + 15)
+            cv2.rectangle(frame, (tx - 4, ty - th - 3), (tx + tw + 4, ty + 3), (18, 24, 34), -1)
+            put_text(frame, tag, (tx, ty), 0.34, (60, 175, 255) if self.obstruction_warning else (0, 230, 255), 1)
+
+    def render(self, frame, draw_wireframe=False, top_down_mode=False, target_pitch=16.0, room_yaw=215.0, show_lock_badge=False, room=None):
+        """
+        Renders the 3D model onto the frame using vectorized NumPy transformations,
+        back-face culling, dual-layer soft contact shadow, 3-point lighting, and smooth 3D <-> 2D transition.
+        """
+        if len(self.model.vertices) == 0 or len(self.model.faces) == 0:
+            return
+
+        R, Ry, Rx, cos_x, _, rad_y, eff_elev_y, is_plan_view, screen_pts = self._compute_frame_transform(
+            frame.shape, top_down_mode=top_down_mode, target_pitch=target_pitch, room_yaw=room_yaw
+        )
+
         rot_normals_room = self.model.face_normals @ Ry.T
         rot_normals_cam = rot_normals_room @ Rx.T
 
@@ -429,68 +617,12 @@ class FurnitureItem:
         vis_depths = face_depths[visible_indices]
         sorted_vis = visible_indices[np.argsort(vis_depths)]
 
-        # 2. Perspective-Correct 3D Convex-Hull Grounding Contact Shadow
-        if not self.is_floor_item and hasattr(self.model, "dimensions"):
-            if self.model.base_hull_3d is not None:
-                base_ring = self.model.base_hull_3d
-            else:
-                dx, dy, dz = self.model.dimensions
-                y_floor = -float(dy) * 0.5
-                hx, hz = float(dx) * 0.48, float(dz) * 0.48
-                base_ring = np.array([
-                    [-hx, y_floor, -hz], [hx, y_floor, -hz],
-                    [hx, y_floor, hz], [-hx, y_floor, hz]
-                ], dtype=np.float32)
+        self._compute_shadow_and_footprint(frame, R, cos_x, eff_elev_y, is_plan_view, draw_shadow=True)
+        shaded_colors = self._shade_visible_faces(rot_normals_room, rot_normals_cam, sorted_vis)
 
-            rot_sh = base_ring @ R.T
-            sh_x = rot_sh[:, 0] * self.scale + self.pos[0]
-            # Contact shadow rests on the surface right below the object
-            sh_y = -rot_sh[:, 1] * self.scale + self.pos[1] - eff_elev_y + (5.0 if self.is_grabbed else 2.0)
-            sh_pts = np.column_stack((sh_x, sh_y)).astype(np.int32)
-
-            # Update ground footprint box centered around item.pos (y=0 origin plane) for collision/stacking math
-            y_floor_val = -float(self.model.dimensions[1]) * 0.5
-            center_y_shift = -cos_x * y_floor_val * self.scale
-            fx1 = float(np.min(sh_x))
-            fy1 = float(np.min(-rot_sh[:, 1] * self.scale + self.pos[1] - center_y_shift))
-            fx2 = float(np.max(sh_x))
-            fy2 = float(np.max(-rot_sh[:, 1] * self.scale + self.pos[1] - center_y_shift))
-            self.footprint_box = (fx1, fy1, fx2, fy2)
-
-            if not is_plan_view:
-                sx1 = max(0, int(np.min(sh_x)) - 6)
-                sy1 = max(0, int(np.min(sh_y)) - 6)
-                sx2 = min(w, int(np.max(sh_x)) + 6)
-                sy2 = min(h, int(np.max(sh_y)) + 6)
-                if sx2 > sx1 and sy2 > sy1:
-                    roi = frame[sy1:sy2, sx1:sx2]
-                    sh_overlay = roi.copy()
-                    local_pts = sh_pts - np.array([[sx1, sy1]], dtype=np.int32)
-                    sh_col = (15, 15, 95) if (self.is_grabbed and self.is_colliding) else (12, 14, 18)
-                    cv2.fillPoly(sh_overlay, [local_pts], sh_col, lineType=cv2.LINE_AA)
-                    alpha_sh = 0.24 if self.is_grabbed else 0.32
-                    cv2.addWeighted(sh_overlay, alpha_sh, roi, 1.0 - alpha_sh, 0, roi)
-                    if self.is_grabbed:
-                        outline_col = (40, 60, 255) if self.is_colliding else (0, 220, 255)
-                        cv2.polylines(roi, [local_pts], True, outline_col, 1, lineType=cv2.LINE_AA)
-        else:
-            self.footprint_box = (float(x1), float(y1), float(x2), float(y2))
-
-        # 3. Vectorized Lambertian + Rim Lighting in Room Space
-        light_dir = np.array([0.35, 0.82, 0.45], dtype=np.float32)
-        intensities = np.clip(rot_normals_room[sorted_vis] @ light_dir, 0.36, 1.0)
-
-        colors = self.model.face_base_colors[sorted_vis].copy()
-        if self.custom_color is not None:
-            paint_mask = self.model.face_paintable[sorted_vis]
-            colors[paint_mask] = self.custom_color
-
-        shaded_colors = np.clip(colors * intensities[:, np.newaxis], 0, 255).astype(np.uint8)
-
-        # 4. Rasterize sorted visible faces
         draw_edges = draw_wireframe or self.is_grabbed
         if self.is_grabbed and self.is_colliding:
-            wire_color = (40, 60, 255)  # Red-orange collision warning
+            wire_color = (40, 60, 255)
         elif self.is_grabbed:
             wire_color = (0, 255, 255)
         else:
@@ -504,57 +636,119 @@ class FurnitureItem:
             if draw_edges:
                 cv2.polylines(frame, [pts], isClosed=True, color=wire_color, thickness=1, lineType=cv2.LINE_AA)
 
-        # 4.5 Collision, Lock, or Elevation Badge in 3D view
-        if self.is_locked and (show_lock_badge or self.is_grabbed) and not is_plan_view:
-            lock_tag = "KİLİTLİ"
-            (tw, th), _ = get_text_size(lock_tag, 0.34, 1)
-            tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
-            ty = max(65, y1 - 8)
-            cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (30, 52, 82), -1)
-            cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (80, 185, 255), 1, cv2.LINE_AA)
-            put_text(frame, lock_tag, (tx, ty), 0.34, (130, 220, 255), 1)
-        elif self.is_grabbed and not is_plan_view:
-            if self.is_colliding:
-                warn_tag = "ÇARPIŞMA UYARISI!"
-                (tw, th), _ = get_text_size(warn_tag, 0.38, 2)
-                tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
-                ty = max(65, y1 - 8)
-                cv2.rectangle(frame, (tx - 6, ty - th - 4), (tx + tw + 6, ty + 4), (20, 25, 160), -1)
-                cv2.rectangle(frame, (tx - 6, ty - th - 4), (tx + tw + 6, ty + 4), (60, 80, 255), 1, cv2.LINE_AA)
-                put_text(frame, warn_tag, (tx, ty), 0.38, (255, 255, 255), 2)
-            elif self.elevation_px > 5.0 and self.is_tabletop_item:
-                elev_tag = "ÜST YÜZEYDE"
-                (tw, th), _ = get_text_size(elev_tag, 0.34, 1)
-                tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
-                ty = max(65, y1 - 8)
-                cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (20, 55, 35), -1)
-                put_text(frame, elev_tag, (tx, ty), 0.34, (120, 255, 180), 1)
+        self._draw_overlays_and_badges(frame, is_plan_view, rad_y, show_lock_badge=show_lock_badge, room=room)
 
-        # 5. Architectural CAD Overlay in Top-Down 2D Floor Plan Mode
-        if is_plan_view and x2 > x1 and y2 > y1:
-            if self.is_grabbed and self.is_colliding:
-                box_col = (40, 60, 255)
-            elif self.is_grabbed:
-                box_col = (0, 255, 255)
-            else:
-                box_col = (180, 210, 230)
-            cv2.rectangle(frame, (x1 - 2, y1 - 2), (x2 + 2, y2 + 2), box_col, 1, lineType=cv2.LINE_AA)
 
-            # Orientation direction arrow showing front of furniture
-            cx, cy = int(self.pos[0]), int(self.pos[1])
-            front_dx = -math.sin(rad_y)
-            front_dy = -math.cos(rad_y)
-            arrow_len = max(18, int(min(x2 - x1, y2 - y1) * 0.42))
-            tip_x = int(cx + front_dx * arrow_len)
-            tip_y = int(cy + front_dy * arrow_len)
-            cv2.arrowedLine(frame, (cx, cy), (tip_x, tip_y), (0, 230, 255), 2, cv2.LINE_AA, tipLength=0.32)
+def render_scene_items(
+    frame,
+    scene_items,
+    top_down_mode=False,
+    target_pitch=16.0,
+    room_yaw=215.0,
+    hovered_item=None,
+    active_item=None,
+    room=None,
+):
+    """
+    Renders a full scene of FurnitureItems with cross-object 3D per-face depth sorting
+    so adjacent/overlapping furniture occlude accurately without per-object bounding clipping.
+    Falls back to layered per-item rendering in 2D plan view or transition frames.
+    """
+    if not scene_items:
+        return
 
-            # Compact dimension & angle tag below item
-            w_cm = int((x2 - x1) * 0.6)
-            d_cm = int((y2 - y1) * 0.6)
-            tag = f"{w_cm}x{d_cm}cm | {int(self.rotation_y) % 360}°"
-            (tw, th), _ = get_text_size(tag, 0.34, 1)
-            tx = max(6, min(w - tw - 6, cx - tw // 2))
-            ty = min(h - 8, y2 + 15)
-            cv2.rectangle(frame, (tx - 4, ty - th - 3), (tx + tw + 4, ty + 3), (18, 24, 34), -1)
-            put_text(frame, tag, (tx, ty), 0.34, (0, 230, 255), 1)
+    if top_down_mode or any(it.rotation_x > 55.0 for it in scene_items):
+        for it in sorted(scene_items, key=lambda x: (x.render_layer, float(x.pos[1]))):
+            it.render(
+                frame,
+                top_down_mode=top_down_mode,
+                target_pitch=target_pitch,
+                room_yaw=room_yaw,
+                show_lock_badge=(it == hovered_item or it == active_item),
+                room=room,
+            )
+        return
+
+    # 1. Layer 0: Floor rugs first
+    for it in sorted((x for x in scene_items if x.render_layer == 0), key=lambda x: float(x.pos[1])):
+        it.render(
+            frame, top_down_mode=False, target_pitch=target_pitch,
+            room_yaw=room_yaw, show_lock_badge=(it == hovered_item or it == active_item), room=room,
+        )
+
+    # 2. Prepare Layer 1 + Wall items (batch A) and Layer 2 Tabletop items (batch B)
+    batch_main = []
+    batch_top = []
+    badge_queue = []
+    base_pitch = float(target_pitch)
+
+    for it in scene_items:
+        if it.render_layer == 0 or it.render_layer == 3:
+            continue
+        if len(it.model.vertices) == 0 or len(it.model.faces) == 0:
+            continue
+
+        R, Ry, Rx, cos_x, sin_x, rad_y, eff_elev_y, is_plan_view, screen_pts = it._compute_frame_transform(
+            frame.shape, top_down_mode=False, target_pitch=base_pitch, room_yaw=room_yaw
+        )
+        it._compute_shadow_and_footprint(frame, R, cos_x, eff_elev_y, is_plan_view, draw_shadow=True)
+
+        rot_normals_room = it.model.face_normals @ Ry.T
+        rot_normals_cam = rot_normals_room @ Rx.T
+        visible_mask = rot_normals_cam[:, 2] >= -0.08
+        visible_indices = np.nonzero(visible_mask)[0]
+        if len(visible_indices) == 0:
+            visible_indices = np.arange(len(it.model.faces))
+
+        shaded_colors = it._shade_visible_faces(rot_normals_room, rot_normals_cam, visible_indices)
+
+        ground_off = it.get_ground_offset_y(top_down_mode=False, pitch_deg=base_pitch)
+        gy_floor = float(it.pos[1]) + ground_off
+        sin_p = max(1e-4, abs(sin_x))
+        z_room_px = (gy_floor - 510.0) / sin_p
+        y_world_px = (ground_off + eff_elev_y) / max(1e-4, cos_x)
+        z_cam_item = sin_x * y_world_px + cos_x * z_room_px
+        face_depths = z_cam_item + (it.model.face_centroids[visible_indices] @ R[2, :] + 0.015 * it.model.face_normals[visible_indices, 1]) * it.scale
+
+        wire_color = (40, 60, 255) if (it.is_grabbed and it.is_colliding) else ((0, 255, 255) if it.is_grabbed else None)
+        entry = (it, screen_pts, visible_indices, shaded_colors, face_depths, wire_color)
+        if it.is_tabletop_item and not it.is_wall_item:
+            batch_top.append(entry)
+        else:
+            batch_main.append(entry)
+        badge_queue.append((it, is_plan_view, rad_y))
+
+    for batch in (batch_main, batch_top):
+        if not batch:
+            continue
+        all_depths = np.concatenate([e[4] for e in batch])
+        poly_list = []
+        color_list = []
+        wire_list = []
+        for it, screen_pts, visible_indices, shaded_colors, _, wire_color in batch:
+            faces = it.model.faces
+            for i, f_idx in enumerate(visible_indices):
+                poly_list.append(screen_pts[faces[f_idx]])
+                color_list.append((int(shaded_colors[i, 0]), int(shaded_colors[i, 1]), int(shaded_colors[i, 2])))
+                wire_list.append(wire_color)
+
+        order = np.argsort(all_depths, kind="mergesort")
+        for idx in order:
+            pts = poly_list[idx]
+            cv2.fillPoly(frame, [pts], color_list[idx], lineType=cv2.LINE_AA)
+            w_col = wire_list[idx]
+            if w_col is not None:
+                cv2.polylines(frame, [pts], isClosed=True, color=w_col, thickness=1, lineType=cv2.LINE_AA)
+
+    for it, is_plan_view, rad_y in badge_queue:
+        it._draw_overlays_and_badges(
+            frame, is_plan_view, rad_y,
+            show_lock_badge=(it == hovered_item or it == active_item), room=room,
+        )
+
+    # 3. Layer 3: Ceiling items on top
+    for it in sorted((x for x in scene_items if x.render_layer == 3), key=lambda x: float(x.pos[1])):
+        it.render(
+            frame, top_down_mode=False, target_pitch=target_pitch,
+            room_yaw=room_yaw, show_lock_badge=(it == hovered_item or it == active_item), room=room,
+        )

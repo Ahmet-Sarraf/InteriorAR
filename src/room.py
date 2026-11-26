@@ -335,13 +335,13 @@ class VirtualRoom:
         """
         canvas = np.zeros((h, w, 3), dtype=np.uint8)
 
-        # 1. Dark architectural studio ambient background gradient
-        for y in range(h):
-            t = y / float(h)
-            b = int(22 + t * 9)
-            g = int(24 + t * 10)
-            r = int(29 + t * 11)
-            canvas[y, :] = (b, g, r)
+        # 1. Dark architectural studio ambient background gradient + soft radial vignette
+        y_norm = (np.arange(h, dtype=np.float32) / float(h))[:, np.newaxis]
+        x_norm = ((np.arange(w, dtype=np.float32) - w * 0.5) / (w * 0.5))[np.newaxis, :]
+        vig = np.clip(1.0 - 0.24 * (x_norm ** 2 + (y_norm - 0.55) ** 2), 0.72, 1.05)
+        canvas[:, :, 0] = np.clip((21.0 + y_norm * 9.0) * vig, 0, 255).astype(np.uint8)
+        canvas[:, :, 1] = np.clip((23.0 + y_norm * 10.0) * vig, 0, 255).astype(np.uint8)
+        canvas[:, :, 2] = np.clip((28.0 + y_norm * 11.0) * vig, 0, 255).astype(np.uint8)
 
         # 2. Camera projection setup
         yaw = float(self.camera_yaw)
@@ -564,7 +564,24 @@ class VirtualRoom:
             cv2.line(canvas, tuple(m_bot), tuple(m_top), (52, 58, 68), 2, lineType=cv2.LINE_AA)
             cv2.polylines(canvas, [pts_win_outer], True, (42, 48, 58), 2, lineType=cv2.LINE_AA)
 
-        # 11. Warm Daylight Spill on Floor from +Z Window (always projects onto floor!)
+        # 11. Warm Daylight Spill on Floor + Soft Wall-Floor Corner Ambient Occlusion
+        ao_band_z = prj([
+            [fx * W/2, 0, bz * D/2],
+            [bx * W/2, 0, bz * D/2],
+            [bx * W/2, 0, bz * (D/2 - 0.34)],
+            [fx * W/2, 0, bz * (D/2 - 0.34)],
+        ])
+        ao_band_x = prj([
+            [bx * W/2, 0, bz * D/2],
+            [bx * W/2, 0, fz * D/2],
+            [bx * (W/2 - 0.34), 0, fz * D/2],
+            [bx * (W/2 - 0.34), 0, bz * D/2],
+        ])
+        ao_overlay = canvas.copy()
+        cv2.fillPoly(ao_overlay, [ao_band_z], (16, 18, 24), lineType=cv2.LINE_AA)
+        cv2.fillPoly(ao_overlay, [ao_band_x], (16, 18, 24), lineType=cv2.LINE_AA)
+        cv2.addWeighted(ao_overlay, 0.16, canvas, 0.84, 0, canvas)
+
         wx1_s, wx2_s = W * 0.24, -W * 0.18
         sun_pts = prj([
             [wx1_s - 0.05, 0, D/2 - 0.18],
@@ -574,7 +591,7 @@ class VirtualRoom:
         ])
         sun_overlay = canvas.copy()
         cv2.fillPoly(sun_overlay, [sun_pts], (215, 235, 250), lineType=cv2.LINE_AA)
-        cv2.addWeighted(sun_overlay, 0.14, canvas, 0.86, 0, canvas)
+        cv2.addWeighted(sun_overlay, 0.16, canvas, 0.84, 0, canvas)
 
         # 12. Modern Architectural Doorway on -X Wall (rendered whenever -X is a back wall)
         if bx < 0:
@@ -646,22 +663,27 @@ class VirtualRoom:
         cv2.rectangle(canvas, (rx1, ry1), (rx2, ry2), (160, 135, 95), 3, cv2.LINE_AA)
         cv2.rectangle(canvas, (rx1 - 6, ry1 - 6), (rx2 + 6, ry2 + 6), (95, 78, 54), 1, cv2.LINE_AA)
 
-        # Door opening on right wall with swing arc
-        door_h = 65
-        door_y = ry2 - 100
-        cv2.line(canvas, (rx2, door_y), (rx2, door_y + door_h), (36, 26, 18), 6)
-        cv2.line(canvas, (rx2, door_y), (rx2 - door_h, door_y), (190, 160, 110), 2, cv2.LINE_AA)
-        cv2.ellipse(canvas, (rx2, door_y), (door_h, door_h), 0, 180, 270, (140, 115, 80), 1, cv2.LINE_AA)
-        put_text(canvas, "KAPI (90cm)", (rx2 + 15, door_y + 35), 0.36, (170, 150, 110), 1)
+        # Door opening on right wall with calibrated 90cm swing arc
+        door_zone = self.get_door_uv_zone()
+        box_h = ry2 - ry1
+        door_y1 = int((ry1 + ry2) * 0.5 + door_zone["v_min"] * box_h)
+        door_y2 = int((ry1 + ry2) * 0.5 + door_zone["v_max"] * box_h)
+        door_h = max(36, door_y2 - door_y1)
+        cv2.line(canvas, (rx2, door_y1), (rx2, door_y1 + door_h), (36, 26, 18), 6)
+        cv2.line(canvas, (rx2, door_y1), (rx2 - door_h, door_y1), (190, 160, 110), 2, cv2.LINE_AA)
+        cv2.ellipse(canvas, (rx2, door_y1), (door_h, door_h), 0, 180, 270, (140, 115, 80), 1, cv2.LINE_AA)
+        put_text(canvas, "KAPI (90cm)", (rx2 + 15, door_y1 + door_h // 2), 0.36, (170, 150, 110), 1)
 
-        # Architectural window marker on top wall (140cm)
-        win_w = 135
-        wx1 = (rx1 + rx2) // 2 - win_w // 2
-        wx2 = wx1 + win_w
+        # Architectural window marker on top wall matching 3D window span
+        win_zone = self.get_window_uv_zone()
+        box_w = rx2 - rx1
+        wx1 = int((rx1 + rx2) * 0.5 + win_zone["u_min"] * box_w)
+        wx2 = int((rx1 + rx2) * 0.5 + win_zone["u_max"] * box_w)
         cv2.line(canvas, (wx1, ry1), (wx2, ry1), (36, 26, 18), 6)
         cv2.rectangle(canvas, (wx1, ry1 - 4), (wx2, ry1 + 4), (210, 225, 240), 1, cv2.LINE_AA)
         cv2.line(canvas, (wx1, ry1), (wx2, ry1), (120, 210, 245), 2, cv2.LINE_AA)
-        put_text(canvas, "PENCERE (140cm)", (wx1 + 12, ry1 + 18), 0.34, (140, 200, 230), 1)
+        win_cm = int(round((win_zone["u_max"] - win_zone["u_min"]) * float(size_info["w_m"]) * 100.0))
+        put_text(canvas, f"PENCERE ({win_cm}cm)", (wx1 + 12, ry1 + 18), 0.34, (140, 200, 230), 1)
 
         # Dimension labels
         dim_w_lbl = f"{size_info['w_m']}m"
@@ -682,7 +704,7 @@ class VirtualRoom:
 
         return canvas
 
-    def decorate_ar_camera_frame(self, raw_frame):
+    def decorate_ar_camera_frame(self, raw_frame, show_stamp=True):
         """
         Overlays a perspective-correct 3D spatial AR floor grid and room boundary
         onto the live webcam feed for Real-Room Augmented Reality placement.
@@ -737,9 +759,108 @@ class VirtualRoom:
         cv2.drawMarker(overlay, tuple(p_anchor), (0, 255, 180), cv2.MARKER_CROSS, 22, 2, cv2.LINE_AA)
         cv2.addWeighted(overlay, 0.28, canvas, 0.72, 0, canvas)
 
-        stamp = f"CANLI AR KAMERA MODU: {size_info['name']}  |  Eğim: {int(self.ar_pitch)}° | Yükseklik: {int(self.ar_cy_offset)}px"
-        put_text(canvas, stamp, (24, h - 18), 0.40, (0, 240, 255), 1)
+        if show_stamp:
+            stamp = f"CANLI AR KAMERA MODU: {size_info['name']}  |  Eğim: {int(self.ar_pitch)}° | Yükseklik: {int(self.ar_cy_offset)}px"
+            put_text(canvas, stamp, (24, h - 18), 0.40, (0, 240, 255), 1)
         return canvas
+
+    def get_px_per_meter(self):
+        """Returns calibrated 3D studio pixels per physical meter for the active room size."""
+        sz = self.current_size
+        px_per_m_u = (float(sz["w"]) * float(sz["scale"])) / max(0.5, float(sz["w_m"]))
+        px_per_m_v = (float(sz["d"]) * float(sz["scale"])) / max(0.5, float(sz["d_m"]))
+        return 0.5 * (px_per_m_u + px_per_m_v)
+
+    def get_cm_per_3d_px(self):
+        """Returns physical centimeters per 3D studio pixel for the active room size."""
+        return 100.0 / max(1.0, self.get_px_per_meter())
+
+    def get_door_uv_zone(self):
+        """Returns normalized (u, v) clearance zone for the -X wall doorway (90 cm swing arc)."""
+        sz = self.current_size
+        w_m = max(1.0, float(sz["w_m"]))
+        d = max(1.0, float(sz["d"]))
+        swing_u = min(0.28, 0.95 / w_m)
+        v_min = max(-0.48, 0.5 - (1.35 / d))
+        v_max = min(0.48, 0.5 - (0.38 / d))
+        return {
+            "u_min": 0.5 - swing_u,
+            "u_max": 0.5,
+            "v_min": v_min,
+            "v_max": v_max,
+            "height_m": 2.0,
+        }
+
+    def get_window_uv_zone(self):
+        """Returns normalized (u, v) daylight clearance zone for the +Z panoramic window."""
+        sz = self.current_size
+        d_m = max(1.0, float(sz["d_m"]))
+        h_val = max(1.0, float(sz["h"]))
+        clear_v = min(0.22, 0.55 / d_m)
+        return {
+            "u_min": -0.24,
+            "u_max": 0.18,
+            "v_min": -0.5,
+            "v_max": -0.5 + clear_v,
+            "sill_ratio": 0.62 / h_val,
+            "top_ratio": max(0.65 / h_val, (h_val - 0.28) / h_val),
+        }
+
+    def check_item_architectural_obstruction(self, item, top_down_mode=False, ar_camera_mode=False):
+        """
+        Checks if a furniture item physically blocks the room's doorway swing zone
+        or obstructs the panoramic window daylight zone.
+        Returns a Turkish warning string or None.
+        """
+        if item is None or item.is_floor_item or item.is_ceiling_item or ar_camera_mode:
+            return None
+        if item.is_tabletop_item and not item.is_wall_item:
+            return None
+
+        pitch_deg = 16.0
+        off_y = item.get_ground_offset_y(top_down_mode=top_down_mode, pitch_deg=pitch_deg)
+        u, v = self.screen_to_room_uv(
+            item.pos[0], item.pos[1] + off_y,
+            top_down_mode=top_down_mode, ar_camera_mode=ar_camera_mode
+        )
+
+        dx, dy, dz = getattr(item.model, "dimensions", (0.6, 0.6, 0.3))
+        rel_rad = math.radians(float(item.rotation_y) - 215.0)
+        cos_r, sin_r = abs(math.cos(rel_rad)), abs(math.sin(rel_rad))
+        sz = self.current_size
+        room_w_px = max(1.0, float(sz["w"]) * float(sz["scale"]))
+        room_d_px = max(1.0, float(sz["d"]) * float(sz["scale"]))
+        half_u = 0.44 * float(item.scale) * (float(dx) * cos_r + float(dz) * sin_r) / room_w_px
+        half_v = 0.44 * float(item.scale) * (float(dx) * sin_r + float(dz) * cos_r) / room_d_px
+
+        cos_p = math.cos(math.radians(pitch_deg))
+        wall_h_px = max(1.0, float(sz["h"]) * float(sz["scale"]) * cos_p)
+        item_bot_ratio = float(item.elevation_px) / wall_h_px
+        item_top_ratio = (float(item.elevation_px) + float(dy) * float(item.scale) * cos_p) / wall_h_px
+
+        # 1. Door swing clearance check
+        door = self.get_door_uv_zone()
+        overlaps_door_uv = (
+            (u + half_u > door["u_min"]) and (u - half_u < door["u_max"])
+            and (v + half_v > door["v_min"]) and (v - half_v < door["v_max"])
+        )
+        if overlaps_door_uv and item_bot_ratio < 0.82:
+            return "KAPI ÖNÜ ENGELLİ!"
+
+        # 2. Window daylight/opening check (only tall floor items or wall items overlapping window height)
+        win = self.get_window_uv_zone()
+        overlaps_win_uv = (
+            (u + half_u > win["u_min"]) and (u - half_u < win["u_max"])
+            and (v + half_v > win["v_min"]) and (v - half_v < win["v_max"])
+        )
+        if overlaps_win_uv:
+            if item.is_wall_item:
+                if item_top_ratio > win["sill_ratio"] and item_bot_ratio < win["top_ratio"]:
+                    return "PENCERE ÖNÜ ENGELLİ!"
+            elif item_top_ratio > win["sill_ratio"] + 0.06:
+                return "PENCERE ÖNÜ ENGELLİ!"
+
+        return None
 
     def get_nearest_wall_distances_cm(self, u, v, margin_u=0.05, margin_v=0.05):
         """Returns metric clearances in cm from an item at (u, v) to the 4 room walls."""
@@ -752,6 +873,100 @@ class VirtualRoom:
             "v_neg_cm": max(0, int(round((v + 0.5 - margin_v) * d_cm))),   # +Z window wall
             "v_pos_cm": max(0, int(round((0.5 - v - margin_v) * d_cm))),   # -Z wall
         }
+
+    def get_back_wall_signs(self):
+        """Returns (bx, bz) signs of the two visible back walls in 3D studio mode."""
+        ry = math.radians(self.camera_yaw)
+        bx = -1.0 if math.sin(ry) < 0.0 else 1.0
+        bz = 1.0 if math.cos(ry) < 0.0 else -1.0
+        return bx, bz
+
+    def screen_to_wall_mount(
+        self,
+        sx,
+        sy,
+        ground_offset_y=0.0,
+        item_scale=100.0,
+        item_dims=(0.6, 0.6, 0.3),
+        w=1280,
+        h=720,
+        ar_camera_mode=False,
+    ):
+        """
+        Projects a 2D screen point (sx, sy) onto the closer of the two visible 3D back walls
+        (X-wall or Z-wall) so wall-mounted items (clocks, paintings, wall lamps, mirrors,
+        upper cabinets) slide freely along the wall and up/down in height (`elevation_px`).
+        Returns:
+            (pos_x, pos_y, elevation_px, target_rot_y, wall_label, guide_p1, guide_p2, height_cm)
+        """
+        size_info = self.current_size
+        W = float(size_info["w"])
+        D = float(size_info["d"])
+        H = float(size_info["h"])
+        scale = float(size_info["scale"])
+        pitch_deg, cy_off = self.get_effective_view_params(ar_camera_mode)
+        cx = float(size_info["cx"])
+
+        yaw_rad = math.radians(self.camera_yaw)
+        cos_y, sin_y = math.cos(yaw_rad), math.sin(yaw_rad)
+        cos_x = max(1e-4, math.cos(math.radians(pitch_deg)))
+
+        bx, bz = self.get_back_wall_signs()
+        dx, dy, dz = [float(v) for v in item_dims]
+        rx_norm = (float(sx) - cx) / max(1.0, scale)
+
+        # Max allowed vertical elevation so top of item stays within wall height H
+        max_elev = max(24.0, (H * scale - 0.85 * dy * float(item_scale)) * cos_x)
+        min_elev = 4.0
+
+        # Candidate 1: Back X-wall (x_3d = bx * W/2)
+        inset_u = min(0.08, max(0.012, (0.44 * dz * float(item_scale)) / max(1.0, W * scale)))
+        u_xwall = -bx * (0.495 - inset_u)
+        x3d_xw = -u_xwall * W
+        z3d_xw = (rx_norm - cos_y * x3d_xw) / (sin_y if abs(sin_y) > 1e-4 else 1e-4)
+        along_margin_v = min(0.18, max(0.03, (0.48 * dx * float(item_scale)) / max(1.0, D * scale)))
+        v_xwall = max(-0.48 + along_margin_v, min(0.48 - along_margin_v, -z3d_xw / D))
+        gx_xw, gy_xw = self.room_uv_to_screen(
+            u_xwall, v_xwall, top_down_mode=False, w=w, h=h, ar_camera_mode=ar_camera_mode
+        )
+        pos_y_xw = gy_xw - float(ground_offset_y)
+        elev_xw = max(min_elev, min(max_elev, pos_y_xw - float(sy)))
+        vis_y_xw = pos_y_xw - elev_xw
+        dist2_xw = (gx_xw - float(sx)) ** 2 + (vis_y_xw - float(sy)) ** 2
+
+        # Candidate 2: Back Z-wall (z_3d = bz * D/2)
+        inset_v = min(0.08, max(0.012, (0.44 * dz * float(item_scale)) / max(1.0, D * scale)))
+        v_zwall = -bz * (0.495 - inset_v)
+        z3d_zw = -v_zwall * D
+        x3d_zw = (rx_norm - sin_y * z3d_zw) / (cos_y if abs(cos_y) > 1e-4 else 1e-4)
+        along_margin_u = min(0.18, max(0.03, (0.48 * dx * float(item_scale)) / max(1.0, W * scale)))
+        u_zwall = max(-0.48 + along_margin_u, min(0.48 - along_margin_u, -x3d_zw / W))
+        gx_zw, gy_zw = self.room_uv_to_screen(
+            u_zwall, v_zwall, top_down_mode=False, w=w, h=h, ar_camera_mode=ar_camera_mode
+        )
+        pos_y_zw = gy_zw - float(ground_offset_y)
+        elev_zw = max(min_elev, min(max_elev, pos_y_zw - float(sy)))
+        vis_y_zw = pos_y_zw - elev_zw
+        dist2_zw = (gx_zw - float(sx)) ** 2 + (vis_y_zw - float(sy)) ** 2
+
+        if dist2_xw <= dist2_zw:
+            rot_y = 125.0 if bx < 0.0 else 305.0
+            wall_lbl = "KAPI DUVARI" if bx < 0.0 else "YAN DUVAR"
+            p1_g = self.room_uv_to_screen(u_xwall, -0.45, top_down_mode=False, w=w, h=h, ar_camera_mode=ar_camera_mode)
+            p2_g = self.room_uv_to_screen(u_xwall, 0.45, top_down_mode=False, w=w, h=h, ar_camera_mode=ar_camera_mode)
+            g1 = (p1_g[0], p1_g[1] - float(ground_offset_y) - elev_xw)
+            g2 = (p2_g[0], p2_g[1] - float(ground_offset_y) - elev_xw)
+            height_cm = int(round((elev_xw / max(1.0, H * scale * cos_x)) * 270.0))
+            return float(gx_xw), float(pos_y_xw), float(elev_xw), rot_y, wall_lbl, g1, g2, height_cm
+
+        rot_y = 215.0 if bz > 0.0 else 35.0
+        wall_lbl = "PENCERE DUVARI" if bz > 0.0 else "ÖN DUVAR"
+        p1_g = self.room_uv_to_screen(-0.45, v_zwall, top_down_mode=False, w=w, h=h, ar_camera_mode=ar_camera_mode)
+        p2_g = self.room_uv_to_screen(0.45, v_zwall, top_down_mode=False, w=w, h=h, ar_camera_mode=ar_camera_mode)
+        g1 = (p1_g[0], p1_g[1] - float(ground_offset_y) - elev_zw)
+        g2 = (p2_g[0], p2_g[1] - float(ground_offset_y) - elev_zw)
+        height_cm = int(round((elev_zw / max(1.0, H * scale * cos_x)) * 270.0))
+        return float(gx_zw), float(pos_y_zw), float(elev_zw), rot_y, wall_lbl, g1, g2, height_cm
 
     def get_2d_room_bounds(self, w=1280, h=720):
         """Returns (rx1, ry1, rx2, ry2) of the 2D CAD room perimeter."""

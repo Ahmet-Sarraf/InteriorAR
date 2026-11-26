@@ -13,21 +13,22 @@ from src.text_renderer import put_text, get_text_size
 
 
 class TrashCan:
-    def __init__(self, center=(640, 164), radius=38):
+    def __init__(self, center=(170, 642), radius=34):
         self.center = center
         self.base_radius = radius
-        self.half_w = 155
-        self.half_h = 26
+        self.half_w = 142
+        self.half_h = 22
 
     def contains_point(self, pt):
         """
-        Checks if cursor point (x, y) is inside the top-center delete capsule.
+        Checks if cursor point (x, y) is inside the bottom-left delete capsule
+        (kept clear of the 3D walls so wall items can be mounted freely).
         """
         if pt is None:
             return False
         cx, cy = self.center
         x, y = pt
-        return (abs(x - cx) <= self.half_w + 18) and (abs(y - cy) <= self.half_h + 14)
+        return (abs(x - cx) <= self.half_w + 10) and (abs(y - cy) <= self.half_h + 8)
 
     def draw(self, frame, is_holding=False, is_hovered=False):
         """

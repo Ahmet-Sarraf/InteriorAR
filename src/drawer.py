@@ -19,7 +19,9 @@ class FurnitureDrawer:
         # Dynamic Catalog
         self.catalog = AssetCatalog(assets_dir=assets_dir)
         self.active_category = "TÜMÜ"
-        self.filtered_items = self.catalog.get_items(self.active_category)
+        self.search_query = ""
+        self.search_active = False
+        self.filtered_items = self.catalog.get_items(self.active_category, self.search_query)
 
         # Drawer State & Animation
         self.is_open = False
@@ -32,14 +34,21 @@ class FurnitureDrawer:
         self.card_w = 106
         self.card_h = 124
         self.card_gap = 12
-        self.padding_x = 36
+        self.padding_x = 24
 
         # Swipe gesture tracking
         self.wrist_history = []
 
-        # Category chip regions & pagination button regions
+        # Category chip regions, search box, & pagination button regions
         self.category_chips = []
         self.nav_buttons = []
+        self.search_box_bbox = None
+        self.clear_btn_bbox = None
+
+    def _refresh_items(self):
+        self.filtered_items = self.catalog.get_items(self.active_category, self.search_query)
+        self.scroll_x = 0.0
+        self.target_scroll_x = 0.0
 
     def set_category(self, cat_name):
         """Switches active category and resets scroll."""
@@ -47,18 +56,40 @@ class FurnitureDrawer:
             cat_name = "TÜMÜ"
         if cat_name in AssetCatalog.CATEGORIES and cat_name != self.active_category:
             self.active_category = cat_name
-            self.filtered_items = self.catalog.get_items(cat_name)
-            self.scroll_x = 0.0
-            self.target_scroll_x = 0.0
+            self._refresh_items()
+
+    def set_search_query(self, query):
+        """Updates catalog search query and refreshes filtered items."""
+        self.search_query = str(query)[:24]
+        self._refresh_items()
+
+    def clear_search(self):
+        """Clears the search query and deactivates typing mode."""
+        self.search_query = ""
+        self.search_active = False
+        self._refresh_items()
+
+    def append_search_char(self, ch):
+        if len(self.search_query) < 24:
+            self.search_query += ch
+            self._refresh_items()
+
+    def backspace_search(self):
+        if self.search_query:
+            self.search_query = self.search_query[:-1]
+            self._refresh_items()
 
     def toggle(self):
         self.is_open = not self.is_open
+        if not self.is_open:
+            self.search_active = False
 
     def open(self):
         self.is_open = True
 
     def close(self):
         self.is_open = False
+        self.search_active = False
 
     def _max_scroll(self):
         total_content_w = len(self.filtered_items) * (self.card_w + self.card_gap) + self.padding_x * 2
@@ -137,10 +168,18 @@ class FurnitureDrawer:
         return (tab_x <= cx <= tab_x + tab_w) and (tab_y <= cy <= tab_y + tab_h)
 
     def check_category_click(self, cursor_pos):
-        """Checks if cursor clicked any category filter chip or pagination button."""
+        """Checks if cursor clicked any category filter chip, search box, or pagination button."""
         if not self.is_open or cursor_pos is None or self.current_height < 100:
             return None
         cx, cy = cursor_pos
+        if self.clear_btn_bbox is not None:
+            x1, y1, x2, y2 = self.clear_btn_bbox
+            if x1 <= cx <= x2 and y1 <= cy <= y2:
+                return "SEARCH_CLEAR"
+        if self.search_box_bbox is not None:
+            x1, y1, x2, y2 = self.search_box_bbox
+            if x1 <= cx <= x2 and y1 <= cy <= y2:
+                return "SEARCH_BOX"
         for nav in self.nav_buttons:
             x1, y1, x2, y2 = nav["bbox"]
             if x1 <= cx <= x2 and y1 <= cy <= y2:
@@ -217,12 +256,14 @@ class FurnitureDrawer:
             curr_chip_x = self.padding_x
             self.category_chips = []
             self.nav_buttons = []
+            self.search_box_bbox = None
+            self.clear_btn_bbox = None
 
             for cat in AssetCatalog.CATEGORIES:
-                cat_count = len(self.catalog.get_items(cat))
+                cat_count = len(self.catalog.get_items(cat, self.search_query))
                 cat_label = f"{cat} ({cat_count})"
-                text_size, _ = get_text_size(cat_label, 0.37, 1)
-                chip_w = text_size[0] + 16
+                text_size, _ = get_text_size(cat_label, 0.34, 1)
+                chip_w = text_size[0] + 12
 
                 is_active = (cat == self.active_category)
                 is_chip_hovered = False
@@ -236,13 +277,45 @@ class FurnitureDrawer:
                 cv2.rectangle(frame, (curr_chip_x, chip_y), (curr_chip_x + chip_w, chip_y + chip_h), chip_bg, -1)
                 cv2.rectangle(frame, (curr_chip_x, chip_y), (curr_chip_x + chip_w, chip_y + chip_h), chip_border, 1, cv2.LINE_AA)
                 chip_txt_col = (255, 255, 255) if is_active else ((0, 230, 255) if is_chip_hovered else (180, 185, 195))
-                put_text(frame, cat_label, (curr_chip_x + 8, chip_y + 17), 0.37, chip_txt_col, 1)
+                put_text(frame, cat_label, (curr_chip_x + 6, chip_y + 17), 0.34, chip_txt_col, 1)
 
                 self.category_chips.append({
                     "name": cat,
                     "bbox": (curr_chip_x, chip_y, curr_chip_x + chip_w, chip_y + chip_h)
                 })
-                curr_chip_x += chip_w + 8
+                curr_chip_x += chip_w + 5
+
+            # Search Box between category chips and pagination controls
+            nav_start_x = self.w - 222
+            search_x = curr_chip_x + 6
+            search_w = min(215, max(120, nav_start_x - search_x - 10))
+            if search_w >= 110:
+                is_search_hov = False
+                if cursor_pos:
+                    cx, cy = cursor_pos
+                    is_search_hov = (search_x <= cx <= search_x + search_w and chip_y <= cy <= chip_y + chip_h)
+                s_bg = (28, 42, 56) if self.search_active else ((32, 38, 48) if is_search_hov else (20, 22, 28))
+                s_bdr = (0, 255, 200) if self.search_active else ((0, 220, 255) if is_search_hov else (70, 80, 96))
+                cv2.rectangle(frame, (search_x, chip_y), (search_x + search_w, chip_y + chip_h), s_bg, -1)
+                cv2.rectangle(frame, (search_x, chip_y), (search_x + search_w, chip_y + chip_h), s_bdr, 1, cv2.LINE_AA)
+                if self.search_query:
+                    s_lbl = f"Ara: {self.search_query}" + ("|" if self.search_active else "")
+                    s_col = (240, 255, 255)
+                elif self.search_active:
+                    s_lbl = "Yazın... (Enter: Bitir)"
+                    s_col = (0, 255, 200)
+                else:
+                    s_lbl = "Ara (/) ..."
+                    s_col = (145, 155, 175)
+                put_text(frame, s_lbl, (search_x + 8, chip_y + 17), 0.34, s_col, 1)
+                self.search_box_bbox = (search_x, chip_y, search_x + search_w, chip_y + chip_h)
+
+                if self.search_query:
+                    cl_x1 = search_x + search_w - 22
+                    cl_x2 = search_x + search_w - 2
+                    cv2.rectangle(frame, (cl_x1, chip_y + 2), (cl_x2, chip_y + chip_h - 2), (45, 35, 55), -1)
+                    put_text(frame, "X", (cl_x1 + 6, chip_y + 16), 0.33, (255, 150, 150), 1)
+                    self.clear_btn_bbox = (cl_x1, chip_y + 2, cl_x2, chip_y + chip_h - 2)
 
             # Fast Pagination Buttons on top-right of drawer bar
             max_scr = self._max_scroll()
@@ -253,7 +326,7 @@ class FurnitureDrawer:
                 ("PAGE_PREV", "<< Önceki"),
                 ("PAGE_NEXT", "Sonraki >>"),
             ]
-            nav_x = self.w - 235
+            nav_x = nav_start_x
             for action_id, lbl in nav_specs:
                 (tw, _), _ = get_text_size(lbl, 0.36, 1)
                 bw = tw + 16
@@ -277,6 +350,10 @@ class FurnitureDrawer:
 
             # Draw Cards
             card_y = drawer_top + 42
+            if not self.filtered_items:
+                empty_msg = f"'{self.search_query}' aramasıyla eşleşen eşya bulunamadı."
+                (tw, _), _ = get_text_size(empty_msg, 0.44, 1)
+                put_text(frame, empty_msg, ((self.w - tw) // 2, card_y + 68), 0.44, (170, 180, 200), 1)
             for i, item in enumerate(self.filtered_items):
                 card_x = int(self.padding_x + i * (self.card_w + self.card_gap) - self.scroll_x)
 

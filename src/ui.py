@@ -18,8 +18,10 @@ class UIOverlay:
         {"name": "Orman Yeşili",    "bgr": (50, 160, 45),   "rgb_hex": "#2da032"},
         {"name": "Sıcak Bej",       "bgr": (175, 215, 235), "rgb_hex": "#ebd7af"},
         {"name": "Antrasit Gri",    "bgr": (50, 50, 50),    "rgb_hex": "#323232"},
+        {"name": "Orijinal Renk",   "bgr": (175, 182, 192), "action": "reset_color"},
         {"name": "Döndür 45°",      "bgr": (200, 180, 70),  "action": "rotate"},
         {"name": "Kopyala (+)",     "bgr": (150, 210, 55),  "action": "duplicate"},
+        {"name": "Duvara As",       "bgr": (215, 165, 65),  "action": "toggle_wall"},
         {"name": "Kilitle/Aç",      "bgr": (60, 145, 220),  "action": "toggle_lock"},
         {"name": "Eşyayı Sil",      "bgr": (40, 40, 220),   "action": "delete"},
         {"name": "Kapat",           "bgr": (80, 80, 100),   "action": "close"},
@@ -91,6 +93,7 @@ class UIOverlay:
             {"id": "save",         "label": "KAYDET (S)", "active": False,                      "accent": (80, 240, 140)},
             {"id": "load",         "label": "YÜKLE (L)",  "active": False,                      "accent": (80, 220, 255)},
             {"id": "snapshot",     "label": "FOTO (F)",   "active": False,                      "accent": (230, 140, 255)},
+            {"id": "export_bom",   "label": "LİSTE (M)",  "active": False,                      "accent": (110, 255, 210)},
         ]
 
         # Measure and pick layout parameters that guarantee zero overlap with PiP camera
@@ -202,6 +205,45 @@ class UIOverlay:
 
         cv2.addWeighted(overlay, 0.35, frame, 0.65, 0, frame)
 
+    @staticmethod
+    def draw_architectural_zones(frame, room, scene_items, top_down_mode=False, ar_camera_mode=False):
+        """
+        Highlights the doorway swing zone or window daylight zone on the floor
+        whenever a furniture item obstructs one of them.
+        """
+        if room is None or ar_camera_mode:
+            return
+        warnings = {getattr(it, "obstruction_warning", None) for it in scene_items}
+        block_door = "KAPI ÖNÜ ENGELLİ!" in warnings
+        block_win = "PENCERE ÖNÜ ENGELLİ!" in warnings
+        if not block_door and not block_win:
+            return
+
+        h, w = frame.shape[:2]
+        overlay = frame.copy()
+        zones = []
+        if block_door:
+            zones.append((room.get_door_uv_zone(), "KAPI AÇILMA ALANI"))
+        if block_win:
+            zones.append((room.get_window_uv_zone(), "PENCERE ÖNÜ"))
+
+        for z, label in zones:
+            corners = [
+                room.room_uv_to_screen(z["u_min"], z["v_min"], top_down_mode=top_down_mode, w=w, h=h),
+                room.room_uv_to_screen(z["u_max"], z["v_min"], top_down_mode=top_down_mode, w=w, h=h),
+                room.room_uv_to_screen(z["u_max"], z["v_max"], top_down_mode=top_down_mode, w=w, h=h),
+                room.room_uv_to_screen(z["u_min"], z["v_max"], top_down_mode=top_down_mode, w=w, h=h),
+            ]
+            pts = np.array(corners, dtype=np.int32)
+            cv2.fillPoly(overlay, [pts], (20, 65, 220), lineType=cv2.LINE_AA)
+            cv2.polylines(frame, [pts], True, (40, 165, 255), 2, lineType=cv2.LINE_AA)
+            cx = int(np.mean(pts[:, 0]))
+            cy = int(np.mean(pts[:, 1]))
+            (tw, _), _ = get_text_size(label, 0.32, 1)
+            put_text(frame, label, (cx - tw // 2, cy + 4), 0.32, (255, 230, 190), 1)
+
+        cv2.addWeighted(overlay, 0.28, frame, 0.72, 0, frame)
+
     @classmethod
     def draw_hud(cls, frame, fps, mode_text, instructions=None):
         """Draws top status bar with glassmorphism aesthetic."""
@@ -265,7 +307,7 @@ class UIOverlay:
         put_text(frame, "CANLI KAMERA (V: Gizle)", (x + 8, y + 16), 0.34, (0, 215, 255), 1)
 
     @classmethod
-    def draw_palette_menu(cls, frame, item_pos, is_locked=False):
+    def draw_palette_menu(cls, frame, item_pos, is_locked=False, is_wall_item=False):
         """
         Renders a floating horizontal swatch palette right above the selected furniture item.
         Returns list of bounding buttons: [{'name', 'bgr', 'bbox': (x1, y1, x2, y2), 'action'}]
@@ -273,8 +315,8 @@ class UIOverlay:
         h, w = frame.shape[:2]
         ix, iy = int(item_pos[0]), int(item_pos[1])
 
-        btn_size = 44
-        gap = 12
+        btn_size = 40
+        gap = 10
         total_w = len(cls.PALETTE) * (btn_size + gap) - gap
 
         start_x = max(20, min(w - total_w - 20, ix - total_w // 2))
@@ -318,17 +360,22 @@ class UIOverlay:
             cv2.circle(frame, center, btn_size // 2, item["bgr"], -1, lineType=cv2.LINE_AA)
             cv2.circle(frame, center, btn_size // 2, (255, 255, 255), 2, lineType=cv2.LINE_AA)
 
-            if item.get("action") == "rotate":
-                put_text(frame, "45°", (bx + 10, by + 27), 0.37, (0, 0, 0), 2)
+            if item.get("action") == "reset_color":
+                put_text(frame, "ORJ", (bx + 8, by + 25), 0.34, (20, 25, 35), 2)
+            elif item.get("action") == "rotate":
+                put_text(frame, "45°", (bx + 9, by + 25), 0.35, (0, 0, 0), 2)
             elif item.get("action") == "duplicate":
-                put_text(frame, "+KOPYA", (bx + 2, by + 26), 0.29, (0, 0, 0), 2)
+                put_text(frame, "+KOPYA", (bx + 2, by + 24), 0.27, (0, 0, 0), 2)
+            elif item.get("action") == "toggle_wall":
+                lbl_w = "ZEMİN" if is_wall_item else "DUVAR"
+                put_text(frame, lbl_w, (bx + 4, by + 25), 0.28, (0, 0, 0), 2)
             elif item.get("action") == "toggle_lock":
                 lbl_l = "AÇ" if is_locked else "KİLİT"
-                put_text(frame, lbl_l, (bx + (12 if is_locked else 7), by + 27), 0.33, (255, 255, 255), 2)
+                put_text(frame, lbl_l, (bx + (11 if is_locked else 6), by + 25), 0.31, (255, 255, 255), 2)
             elif item.get("action") == "delete":
-                put_text(frame, "SİL", (bx + 11, by + 27), 0.37, (255, 255, 255), 2)
+                put_text(frame, "SİL", (bx + 10, by + 25), 0.35, (255, 255, 255), 2)
             elif item.get("action") == "close":
-                put_text(frame, "X", (bx + 16, by + 29), 0.50, (255, 255, 255), 2)
+                put_text(frame, "X", (bx + 14, by + 26), 0.46, (255, 255, 255), 2)
 
             btn_data = item.copy()
             btn_data["bbox"] = (bx, by, bx + btn_size, by + btn_size)
@@ -338,67 +385,7 @@ class UIOverlay:
         return buttons
 
     @classmethod
-    def draw_two_hand_scaler(cls, frame, pt1, pt2, scale_val, rot_y=None):
-        """
-        Draws a futuristic holographic HUD line, steering compass wheel, and measurements
-        between two hands during simultaneous two-hand pinch scaling & 360° rotation.
-        """
-        if pt1 is None or pt2 is None:
-            return
-
-        x1, y1 = int(pt1[0]), int(pt1[1])
-        x2, y2 = int(pt2[0]), int(pt2[1])
-
-        mid_x = (x1 + x2) // 2
-        mid_y = (y1 + y2) // 2
-
-        overlay = frame.copy()
-        cv2.line(overlay, (x1, y1), (x2, y2), (0, 240, 255), 4, lineType=cv2.LINE_AA)
-        compass_r = 38
-        cv2.circle(overlay, (mid_x, mid_y), compass_r, (0, 215, 255), 2, lineType=cv2.LINE_AA)
-        cv2.addWeighted(overlay, 0.45, frame, 0.55, 0, frame)
-
-        cv2.line(frame, (x1, y1), (x2, y2), (255, 255, 255), 2, lineType=cv2.LINE_AA)
-
-        if rot_y is not None:
-            deg = int(rot_y) % 360
-            cv2.ellipse(frame, (mid_x, mid_y), (compass_r, compass_r), 0, -90, -90 + deg, (0, 255, 160), 3, lineType=cv2.LINE_AA)
-            for tick_deg in range(0, 360, 45):
-                rad = math.radians(tick_deg)
-                tx1 = int(mid_x + math.cos(rad) * (compass_r - 5))
-                ty1 = int(mid_y + math.sin(rad) * (compass_r - 5))
-                tx2 = int(mid_x + math.cos(rad) * (compass_r + 3))
-                ty2 = int(mid_y + math.sin(rad) * (compass_r + 3))
-                cv2.line(frame, (tx1, ty1), (tx2, ty2), (180, 240, 255), 1, lineType=cv2.LINE_AA)
-
-        for (x, y) in [(x1, y1), (x2, y2)]:
-            cv2.circle(frame, (x, y), 14, (0, 230, 255), 2, lineType=cv2.LINE_AA)
-            cv2.circle(frame, (x, y), 6, (255, 255, 255), -1, lineType=cv2.LINE_AA)
-
-        pct = int((scale_val / 135.0) * 100)
-        if rot_y is not None:
-            badge_text = f"ÖLÇEK: %{pct}  |  AÇI: {int(rot_y) % 360}°"
-        else:
-            badge_text = f"ÖLÇEK: %{pct} ({int(scale_val)})"
-
-        (tw, th), _ = get_text_size(badge_text, 0.42, 1)
-
-        bw = tw + 20
-        bh = th + 14
-        bx1 = mid_x - bw // 2
-        by1 = mid_y - compass_r - bh - 10
-        bx2 = bx1 + bw
-        by2 = by1 + bh
-
-        sub = frame[max(0, by1):min(frame.shape[0], by2), max(0, bx1):min(frame.shape[1], bx2)]
-        if sub.size > 0:
-            cls._blend_rect(frame, bx1, by1, bx2, by2, (20, 22, 28), 0.88)
-        cv2.rectangle(frame, (bx1, by1), (bx2, by2), (0, 230, 255), 1, lineType=cv2.LINE_AA)
-
-        put_text(frame, badge_text, (bx1 + 10, by1 + th + 6), 0.42, (0, 245, 255), 1)
-
-    @classmethod
-    def draw_left_hand_controller(cls, frame, left_pt, is_active, item_pos=None, scale_val=135.0, rot_y=215.0, item_name=""):
+    def draw_left_hand_controller(cls, frame, left_pt, is_active, item_pos=None, scale_val=135.0, rot_y=215.0, item_name="", active_axis=None):
         """
         Draws the dedicated Left-Hand Scale (Up/Down) & 360° Rotation (Left/Right) Controller HUD.
         Completely independent of the Right-Hand cursor so bimanual control is clear and ergonomic.
@@ -455,12 +442,15 @@ class UIOverlay:
         cv2.circle(frame, (lx, ly), 6, (255, 255, 255), -1, lineType=cv2.LINE_AA)
 
         # Axis guide labels around dial
-        put_text(frame, "YUKARI: BÜYÜT (+)", (lx - 52, ly - compass_r - 8), 0.33, (0, 255, 180), 1)
-        put_text(frame, "AŞAĞI: KÜÇÜLT (-)", (lx - 50, ly + compass_r + 15), 0.33, (0, 255, 180), 1)
-        put_text(frame, "[SAĞ/SOL: 360° DÖNDÜR]", (lx + compass_r + 8, ly + 4), 0.34, (0, 225, 255), 1)
+        scale_col = (0, 255, 190) if active_axis == "SCALE" else ((95, 115, 110) if active_axis == "ROTATE" else (0, 255, 180))
+        rot_col = (0, 235, 255) if active_axis == "ROTATE" else ((95, 110, 125) if active_axis == "SCALE" else (0, 225, 255))
+        put_text(frame, "YUKARI: BÜYÜT (+)", (lx - 52, ly - compass_r - 8), 0.33, scale_col, 1)
+        put_text(frame, "AŞAĞI: KÜÇÜLT (-)", (lx - 50, ly + compass_r + 15), 0.33, scale_col, 1)
+        put_text(frame, "[SAĞ/SOL: 360° DÖNDÜR]", (lx + compass_r + 8, ly + 4), 0.34, rot_col, 1)
 
         pct = int((scale_val / 135.0) * 100)
-        badge_text = f"SOL EL [{item_name}]  ÖLÇEK: %{pct} | YÖN: {deg}°  (2. Çimdik: Sabitle)"
+        axis_tag = " [BOYUT KİLİTLİ]" if active_axis == "SCALE" else (" [YÖN KİLİTLİ]" if active_axis == "ROTATE" else "")
+        badge_text = f"SOL EL [{item_name}]{axis_tag}  ÖLÇEK: %{pct} | YÖN: {deg}°  (2. Çimdik: Sabitle)"
         (tw, th), _ = get_text_size(badge_text, 0.38, 1)
         bw, bh = tw + 18, th + 12
         bx1 = max(10, min(w - bw - 10, lx - bw // 2))
