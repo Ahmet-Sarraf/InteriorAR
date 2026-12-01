@@ -1,3 +1,3 @@
 """
-InteriorAR - Touchless Spatial AR Interior Design Assistant
+InteriorAR - Temassız Mekansal Artırılmış Gerçeklik İç Mimari Asistanı Paketi.
 """
