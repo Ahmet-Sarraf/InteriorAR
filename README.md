@@ -98,6 +98,8 @@ python3 -m unittest discover -s tests -v
   * `K`: Seçili veya tutulan mobilyayı **kopyala / çoğalt**
   * `D` / `,` / `.`: Mobilya çekmecesini aç-kapat (`D`) / Önceki-Sonraki sayfa (`,` ve `.`)
   * `V`: Sağ üstteki küçük kamera monitörünü aç / kapat
+  * `E`: Düşük ışık için **CLAHE Histogram Eşitleme** modunu değiştir (`Otomatik / Açık / Kapalı`)
+  * `T`: Canlı AR modunda **Canny + Hough Çizgi Algılama** katmanını aç / kapat
   * `R` / `+` / `-` / `C`: 45° döndür (`R`) / Büyüt-Küçült (`+`/`-`) / Renk değiştir (`C`)
   * `H`: Seçili/tutulan eşyayı **Duvara As / Zemine İndir** (`is_wall_item` geçişi)
   * `SPACE`: Tutulan mobilyayı bırak / sabitle
