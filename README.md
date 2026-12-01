@@ -33,15 +33,26 @@ InteriorAR/
 │   └── 2d/                # 2D izometrik önizleme ikonları
 ├── src/
 │   ├── text_renderer.py   # Önbellekli TrueType Türkçe Unicode metin motoru
-│   ├── room.py            # Sanal oda editörü, 3B<->2B koordinat dönüşümü ve AR kalibrasyonu
+│   ├── room.py            # Oda ayarları, kayıt biçimi ve tuval önbelleği
+│   ├── room_*.py           # Koordinat dönüşümü, oda çizimi, mimari sınırlar ve AR kalibrasyonu
+│   ├── controller.py      # Sahne durumunu ve stüdyo bileşenlerini birleştiren kontrolcü
+│   ├── pointer_*.py        # El/fare girdisi, tıklama ve sahne etkileşimi
+│   ├── left_hand_control.py # Sol elle mobilya boyutlandırma ve döndürme
+│   ├── studio_*.py         # Görünüm, kayıt, sahne eylemleri, klavye ve çizim sırası
 │   ├── cursor.py          # One-Euro Filter (1€) Air Mouse ve dinamik şekil değiştiren imleç
 │   ├── hand_tracker.py    # MediaPipe Tasks Vision (VIDEO modu) çift el takibi
 │   ├── gesture.py         # Dwell-time (bekleme süresi) ve uzamsal etkileşim matematiği
-│   ├── furniture.py       # 3D OBJ yükleyici, Convex-Hull taban izi, katmanlı yükseklik ve çarpışma
+│   ├── furniture.py       # Mobilya özellikleri, ölçüler, kayıt ve çarpışma
+│   ├── obj_model.py       # OBJ/MTL ayrıştırma ve model önbelleği
+│   ├── furniture_render.py # Tekil mobilya çizimi ve taban izdüşümü
+│   ├── scene_render.py    # Sahne katmanları ve yüzey derinlik sıralaması
+│   ├── alignment.py       # Mobilya, duvar ve oda merkezi hizalaması
 │   ├── catalog.py         # 120 mobilya için Türkçe isimlendirme ve kategori motoru
-│   ├── drawer.py          # Kaydırılabilir ve sayfalanabilir alt mobilya çekmecesi
+│   ├── drawer.py          # Katalog filtresi, kaydırma ve seçim durumu
+│   ├── drawer_render.py   # Mobilya çekmecesi ve kart çizimi
 │   ├── templates.py       # Hazır oda şablonları, Undo/Redo yığını ve çoklu JSON kayıt sistemi
-│   └── ui.py              # Cam HUD, üst araç çubuğu, hizalama lazerleri ve renk paleti
+│   ├── ui.py              # Mobilya renk ve işlem paleti
+│   └── ui_*.py             # Araç çubuğu, hizalama çizgileri ve ekran üstü geri bildirim
 ├── main.py                # Ana Hava Faresi ve AR uygulama döngüsü
 ├── run.sh                 # Tek tıkla başlatma betiği
 └── requirements.txt       # Gerekli kütüphaneler
