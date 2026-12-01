@@ -3,7 +3,8 @@ import time
 import unittest
 import numpy as np
 
-from main import compute_smart_alignment, step_left_hand_transform, update_scene_physics
+from src.physics import compute_smart_alignment, step_left_hand_transform, update_scene_physics
+from src.controller import StudioController
 from src.cursor import AirCursor
 from src.drawer import FurnitureDrawer
 from src.furniture import FurnitureItem
@@ -145,6 +146,120 @@ class TestInteraction(unittest.TestCase):
         wardrobe.pos[1] = dy_p - wardrobe.get_ground_offset_y()
         update_scene_physics([wardrobe], room=room)
         self.assertEqual(wardrobe.obstruction_warning, "KAPI ÖNÜ ENGELLİ!")
+
+    def test_palette_menu_avoids_top_toolbar_for_high_items(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        btns = UIOverlay.draw_palette_menu(frame, (500, 190))
+        for b in btns:
+            self.assertGreaterEqual(b["bbox"][1], 134)
+
+    def test_controller_lock_guard_blocks_keyboard_and_palette(self):
+        ctrl = StudioController(BASE_DIR, has_camera=False)
+        item = ctrl.scene_items[0]
+        orig_rot = item.rotation_y
+        orig_scale = item.scale
+        orig_color = item.custom_color
+
+        ctrl.apply_palette_button({"action": "toggle_lock"})
+        self.assertTrue(item.is_locked)
+
+        base_bg = ctrl.room.get_studio_canvas(1280, 720)
+        ctrl.handle_key(ord('r'), base_bg, base_bg, 1280, 720)
+        ctrl.handle_key(ord('+'), base_bg, base_bg, 1280, 720)
+        ctrl.handle_key(ord('c'), base_bg, base_bg, 1280, 720)
+        ctrl.apply_palette_button({"action": "rotate"})
+        ctrl.apply_palette_button({"action": "delete"})
+
+        self.assertEqual(item.rotation_y, orig_rot)
+        self.assertEqual(item.scale, orig_scale)
+        self.assertEqual(item.custom_color, orig_color)
+        self.assertIn(item, ctrl.scene_items)
+
+    def test_mouse_wheel_coalesces_undo_steps(self):
+        ctrl = StudioController(BASE_DIR, has_camera=False)
+        base_bg = ctrl.room.get_studio_canvas(1280, 720)
+        mouse_state = {
+            "pos": (640, 440),
+            "down": False,
+            "clicked": False,
+            "released": False,
+            "right_clicked": False,
+            "wheel_delta": 0,
+            "last_move_time": time.time(),
+        }
+        for _ in range(10):
+            mouse_state["wheel_delta"] = 1
+            ctrl.process_pointer(None, None, None, mouse_state, base_bg, 1280, 720, time.time())
+        self.assertEqual(len(ctrl.history.undo_stack), 1)
+
+    def test_fresh_spawn_trashed_restores_on_undo(self):
+        ctrl = StudioController(BASE_DIR, has_camera=False)
+        base_bg = ctrl.room.get_studio_canvas(1280, 720)
+        card = ctrl.drawer.catalog.all_items[0]
+        ctrl.spawn_catalog_item(card, (600, 450))
+        self.assertEqual(len(ctrl.scene_items), 2)
+
+        # Drop freshly spawned item directly onto TrashCan
+        ctrl.release_held_item(allow_trash=True, cursor_pt=ctrl.trash_can.center)
+        self.assertEqual(len(ctrl.scene_items), 1)
+
+        # Undo should bring back the trashed item
+        ctrl.trigger_toolbar_action("undo", base_bg)
+        self.assertEqual(len(ctrl.scene_items), 2)
+
+    def test_turkish_unicode_search_and_non_ascii_shortcut_safety(self):
+        ctrl = StudioController(BASE_DIR, has_camera=False)
+        base_bg = ctrl.room.get_studio_canvas(1280, 720)
+
+        # Pressing Turkish 'İ' (304) or 'ı' (305) outside search must NOT clear room ('0'=48) or load preset ('1'=49)
+        orig_count = len(ctrl.scene_items)
+        ctrl.handle_key(ord("İ"), base_bg, base_bg, 1280, 720)
+        ctrl.handle_key(ord("ı"), base_bg, base_bg, 1280, 720)
+        self.assertEqual(len(ctrl.scene_items), orig_count)
+        self.assertIsNone(ctrl.active_preset)
+
+        # Inside drawer search, Turkish characters must be accepted and matched
+        ctrl.handle_key(ord("/"), base_bg, base_bg, 1280, 720)
+        for ch in "çalışma":
+            ctrl.handle_key(ord(ch), base_bg, base_bg, 1280, 720)
+        self.assertEqual(ctrl.drawer.search_query, "çalışma")
+        self.assertGreater(len(ctrl.drawer.filtered_items), 0)
+
+    def test_roi_overlays_and_cutaway_wall_render_pipeline(self):
+        ctrl = StudioController(BASE_DIR, has_camera=False)
+        # Mount a wall clock on back wall, then rotate room 180° so it sits on cutaway wall
+        clock = FurnitureItem("Duvar Saati", os.path.join(MODELS_DIR, "wallClock.obj"), initial_scale=72.0)
+        off_3d = clock.get_ground_offset_y(top_down_mode=False)
+        wx, wy, elev, w_rot, _, _, _, _ = ctrl.room.screen_to_wall_mount(460, 280, ground_offset_y=off_3d, item_scale=clock.scale)
+        clock.pos[0], clock.pos[1] = wx, wy
+        clock.elevation_px = elev
+        clock.rotation_y = w_rot
+        ctrl.scene_items.append(clock)
+
+        # Place a wardrobe blocking the door to exercise draw_architectural_zones ROI path
+        door = ctrl.room.get_door_uv_zone()
+        dx_p, dy_p = ctrl.room.room_uv_to_screen(0.5 * (door["u_min"] + door["u_max"]), 0.5 * (door["v_min"] + door["v_max"]))
+        wardrobe = FurnitureItem("Gardırop", os.path.join(MODELS_DIR, "bookcaseClosedDoors.obj"), initial_scale=150.0)
+        wardrobe.pos[0] = dx_p
+        wardrobe.pos[1] = dy_p - wardrobe.get_ground_offset_y()
+        ctrl.scene_items.append(wardrobe)
+
+        base_bg = ctrl.room.get_studio_canvas(1280, 720)
+        # Rotate room twice (180°) so clock becomes cutaway
+        ctrl.trigger_toolbar_action("rotate_room", base_bg)
+        ctrl.trigger_toolbar_action("rotate_room", base_bg)
+        self.assertTrue(ctrl.room.is_wall_item_on_cutaway(clock))
+
+        display = ctrl.room.get_studio_canvas(1280, 720).copy()
+        ctrl.active_guides = [
+            {"type": "vertical", "coord": 640, "from": (640, 510), "to": (640, 440), "is_center": True, "label": "MERKEZ X"},
+            {"type": "ruler", "from": (640, 440), "to": (720, 440), "is_wall": True, "label": "Duvar: 40 cm"},
+        ]
+        ctrl.left_ctrl_pt = (320.0, 400.0)
+        ctrl.target_scale_item = ctrl.scene_items[0]
+        ctrl.is_scaling_mode = True
+        ctrl.render(display, display, display, None, (None, None), 60.0)
+        self.assertEqual(display.shape, (720, 1280, 3))
 
 
 if __name__ == "__main__":
