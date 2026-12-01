@@ -1,7 +1,7 @@
 """
-HandTracker Module
-Handles Google MediaPipe Tasks Vision HandLandmarker (VIDEO tracking mode),
-reliable pinch detection with Schmitt trigger hysteresis, and 21-point skeletal landmark extraction.
+El Takibi Modülü
+Google MediaPipe Tasks Vision HandLandmarker (VIDEO modu) ile çift el takibi,
+21 eklem noktasının çıkarımı ve Schmitt tetikleyicili çimdik (pinch) algılamasını sağlar.
 """
 
 import os
@@ -15,19 +15,21 @@ from src.text_renderer import put_text
 
 
 class HandTracker:
-    # Skeletal hand connections for AR bone visualization
+    """MediaPipe tabanlı sağ/sol el ayrıştırma ve parmak eklemi takip sınıfı."""
+
+    # AR iskelet çizimi için eklem bağlantıları
     HAND_CONNECTIONS = [
-        # Thumb
+        # Başparmak
         (0, 1), (1, 2), (2, 3), (3, 4),
-        # Index
+        # İşaret parmağı
         (0, 5), (5, 6), (6, 7), (7, 8),
-        # Middle
+        # Orta parmak
         (9, 10), (10, 11), (11, 12),
-        # Ring
+        # Yüzük parmağı
         (13, 14), (14, 15), (15, 16),
-        # Pinky
+        # Serçe parmak
         (0, 17), (17, 18), (18, 19), (19, 20),
-        # Palm connections
+        # Avuç içi bağlantıları
         (5, 9), (9, 13), (13, 17)
     ]
 
@@ -37,7 +39,7 @@ class HandTracker:
             model_path = os.path.join(curr_dir, "assets", "models", "hand_landmarker.task")
 
         if not os.path.exists(model_path):
-            raise FileNotFoundError(f"HandLandmarker model not found at {model_path}")
+            raise FileNotFoundError(f"HandLandmarker model dosyası bulunamadı: {model_path}")
 
         base_options = python.BaseOptions(model_asset_path=model_path)
         options = vision.HandLandmarkerOptions(
@@ -55,7 +57,7 @@ class HandTracker:
         self._prev_left_palm = None
 
     def process(self, frame_bgr):
-        """Processes a BGR OpenCV frame using MediaPipe Tasks Vision VIDEO mode."""
+        """BGR OpenCV karesini MediaPipe Tasks Vision VIDEO modunda işler."""
         frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
         now_ms = int(time.monotonic() * 1000)
@@ -66,28 +68,22 @@ class HandTracker:
         return self.results
 
     def get_hand_landmarks(self, frame_shape):
-        """Returns list of hands, each containing 21 pixel-space (x, y, z) coordinates."""
+        """Tespit edilen her el için piksel uzayında 21 adet (x, y, z) eklem listesi döner."""
         h, w = frame_shape[:2]
         hands_list = []
 
         if self.results and self.results.hand_landmarks:
             for hand_landmarks in self.results.hand_landmarks:
-                landmarks = []
-                for lm in hand_landmarks:
-                    px = int(lm.x * w)
-                    py = int(lm.y * h)
-                    pz = lm.z
-                    landmarks.append((px, py, pz))
+                landmarks = [(int(lm.x * w), int(lm.y * h), lm.z) for lm in hand_landmarks]
                 hands_list.append(landmarks)
 
         return hands_list
 
     def get_separated_hands(self, frame_shape):
         """
-        Separates detected hands into (right_hand, left_hand) for a horizontally mirrored frame.
-        - Right Hand (Sağ El): Controls Air Mouse cursor, grabbing, dragging, and dropping.
-        - Left Hand (Sol El): Controls furniture scaling (up/down) and 360° rotation (left/right).
-        Uses both MediaPipe handedness and spatial palm continuity so hands never swap mid-gesture.
+        Aynalanmış görüntüdeki elleri (sağ_el, sol_el) olarak ayırır.
+        Ellerin hareket ortasında yer değiştirmemesi için MediaPipe etiketiyle birlikte
+        önceki karedeki avuç içi konumlarının sürekliliğini kullanır.
         """
         h, w = frame_shape[:2]
         if not self.results or not self.results.hand_landmarks:
@@ -103,8 +99,7 @@ class HandTracker:
             palm_x = 0.5 * (landmarks[0][0] + landmarks[9][0])
             palm_y = 0.5 * (landmarks[0][1] + landmarks[9][1])
 
-            # Note: On a horizontally flipped (mirrored) webcam frame,
-            # MediaPipe's anatomical "Left" label corresponds to the user's physical RIGHT hand.
+            # Yatay aynalanmış web kamerası karesinde MediaPipe'ın "Left" etiketi kullanıcının SAĞ elidir.
             mp_label = None
             mp_score = 0.0
             if idx < len(handedness_list) and handedness_list[idx]:
@@ -127,8 +122,7 @@ class HandTracker:
         left_hand = None
 
         if len(parsed) >= 2:
-            # Prefer temporal palm continuity when both hands were tracked in the previous frame
-            # so crossing hands never swap Right/Left roles mid-gesture.
+            # İki el de önceki karede takip edildiyse zamansal avuç sürekliliğini tercih et
             assigned_two = False
             h0, h1 = parsed[0], parsed[-1]
             if len(parsed) == 2 and self._prev_left_palm is not None and self._prev_right_palm is not None:
@@ -147,7 +141,7 @@ class HandTracker:
                         left_info, right_info = h1, h0
                     assigned_two = True
 
-            # Otherwise trust MediaPipe anatomical handedness if both labels are distinct and confident
+            # Aksi halde her iki etiket de belirgin ve yüksek güvenliyse MediaPipe etiketine güven
             if not assigned_two and len(parsed) == 2:
                 l0, l1 = h0["mp_label"], h1["mp_label"]
                 if l0 in ("LEFT", "RIGHT") and l1 in ("LEFT", "RIGHT") and l0 != l1:
@@ -156,7 +150,7 @@ class HandTracker:
                         right_info = h1 if l0 == "LEFT" else h0
                         assigned_two = True
 
-            # Fallback to horizontal screen order
+            # Yedek olarak ekranın yatay sırasını kullan
             if not assigned_two:
                 parsed.sort(key=lambda item: item["palm"][0])
                 left_info = parsed[0]
@@ -199,15 +193,15 @@ class HandTracker:
 
         return right_hand, left_hand
 
-    def draw_landmarks(self, frame):
-        """Draws glowing futuristic AR skeletal landmarks on the frame with Right/Left role colors."""
+    def draw_landmarks(self, frame, hands=None):
+        """Sağ ve sol el iskeletlerini görev renkleriyle (turkuaz/mor) kare üzerine çizer."""
         if not self.results or not self.results.hand_landmarks:
             return
 
         h, w = frame.shape[:2]
-        right_hand, left_hand = self.get_separated_hands((h, w))
+        right_hand, left_hand = hands if hands is not None else self.get_separated_hands((h, w))
 
-        for role, hand_pts, bone_col, tag in [
+        for _, hand_pts, bone_col, tag in [
             ("RIGHT", right_hand, (0, 220, 255), "SAĞ EL (Tut/Taşı)"),
             ("LEFT", left_hand, (180, 120, 255), "SOL EL (Boyut/Yön)")
         ]:
@@ -219,7 +213,7 @@ class HandTracker:
                 cv2.line(frame, pts[start_idx], pts[end_idx], bone_col, 2, lineType=cv2.LINE_AA)
 
             for i, (x, y) in enumerate(pts):
-                if i in [4, 8, 12, 16, 20]:
+                if i in (4, 8, 12, 16, 20):
                     cv2.circle(frame, (x, y), 5, (0, 255, 120), -1, lineType=cv2.LINE_AA)
                     cv2.circle(frame, (x, y), 7, (255, 255, 255), 1, lineType=cv2.LINE_AA)
                 else:
@@ -230,15 +224,16 @@ class HandTracker:
 
     @staticmethod
     def get_fingers_up(landmarks):
-        """Determines which fingers are open/up."""
+        """Hangi parmakların açık/yukarıda olduğunu sözlük olarak döner."""
         if not landmarks or len(landmarks) < 21:
             return {'thumb': False, 'index': False, 'middle': False, 'ring': False, 'pinky': False}
 
-        fingers = {}
-        fingers['index'] = landmarks[8][1] < landmarks[6][1]
-        fingers['middle'] = landmarks[12][1] < landmarks[10][1]
-        fingers['ring'] = landmarks[16][1] < landmarks[14][1]
-        fingers['pinky'] = landmarks[20][1] < landmarks[18][1]
+        fingers = {
+            'index': landmarks[8][1] < landmarks[6][1],
+            'middle': landmarks[12][1] < landmarks[10][1],
+            'ring': landmarks[16][1] < landmarks[14][1],
+            'pinky': landmarks[20][1] < landmarks[18][1],
+        }
 
         thumb_tip = np.array(landmarks[4][:2])
         pinky_base = np.array(landmarks[17][:2])
@@ -249,10 +244,7 @@ class HandTracker:
 
     @staticmethod
     def get_hand_depth_size(landmarks):
-        """
-        Estimates apparent hand proximity (camera depth: forward/backward) using the rigid
-        metacarpal bone lengths (Wrist 0 to Index MCP 5, Middle MCP 9, and Pinky MCP 17).
-        """
+        """Bilekten parmak köklerine (5, 9, 17) olan ortalama mesafeyle elin kameraya yakınlığını tahmin eder."""
         if not landmarks or len(landmarks) < 21:
             return 0.0
 
@@ -261,16 +253,13 @@ class HandTracker:
         m9 = np.array(landmarks[9][:2], dtype=np.float32)
         m17 = np.array(landmarks[17][:2], dtype=np.float32)
 
-        d5 = float(np.linalg.norm(m5 - w0))
-        d9 = float(np.linalg.norm(m9 - w0))
-        d17 = float(np.linalg.norm(m17 - w0))
-        return (d5 + d9 + d17) / 3.0
+        return float((np.linalg.norm(m5 - w0) + np.linalg.norm(m9 - w0) + np.linalg.norm(m17 - w0)) / 3.0)
 
     @staticmethod
     def get_pinch(landmarks, threshold_px=42, adaptive=False, was_pinching=False):
         """
-        Reliable and responsive pinch calculation with hysteresis (Schmitt trigger).
-        Measures Euclidean distance between thumb tip (4) and index tip (8).
+        Başparmak ucu (4) ile işaret parmağı ucu (8) arasındaki mesafeden
+        Schmitt tetikleyici histerezisli çimdik (pinch) durumunu hesaplar.
         """
         if not landmarks or len(landmarks) < 21:
             return False, 0, 0, 9999
