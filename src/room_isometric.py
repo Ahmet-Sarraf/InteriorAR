@@ -152,44 +152,29 @@ def _draw_room_faces(canvas, faces, wall_info, floor_info):
     cv2.fillPoly(canvas, [pts_floor], floor_info["base_bgr"], lineType=cv2.LINE_AA)
 
 
+_FLOOR_GRID_STEPS = {
+    "parquet": (18, 8),
+    "tiles": (9, 9),
+    "slabs": (11, 11),
+    "grid": (11, 11),
+}
+
+
 def _draw_floor_texture(canvas, prj, W, D, floor_info):
     joint_col = floor_info["joint_bgr"]
     f_type = floor_info.get("type", "parquet")
-
-    if f_type == "parquet":
-        z_steps = 18
-        for zi in np.linspace(-D/2, D/2, z_steps):
-            p1 = prj([[-W/2, 0, zi]])[0]
-            p2 = prj([[ W/2, 0, zi]])[0]
-            cv2.line(canvas, tuple(p1), tuple(p2), joint_col, 1, lineType=cv2.LINE_AA)
-
-        x_steps = 8
-        for xi in np.linspace(-W/2, W/2, x_steps):
-            p1 = prj([[xi, 0, -D/2]])[0]
-            p2 = prj([[xi, 0,  D/2]])[0]
-            cv2.line(canvas, tuple(p1), tuple(p2), joint_col, 1, lineType=cv2.LINE_AA)
-
-    elif f_type == "tiles":
-        tile_steps = 9
-        for zi in np.linspace(-D/2, D/2, tile_steps):
-            p1 = prj([[-W/2, 0, zi]])[0]
-            p2 = prj([[ W/2, 0, zi]])[0]
-            cv2.line(canvas, tuple(p1), tuple(p2), joint_col, 1, lineType=cv2.LINE_AA)
-        for xi in np.linspace(-W/2, W/2, tile_steps):
-            p1 = prj([[xi, 0, -D/2]])[0]
-            p2 = prj([[xi, 0,  D/2]])[0]
-            cv2.line(canvas, tuple(p1), tuple(p2), joint_col, 1, lineType=cv2.LINE_AA)
-
-    elif f_type in ("slabs", "grid"):
-        grid_steps = 11
-        for zi in np.linspace(-D/2, D/2, grid_steps):
-            p1 = prj([[-W/2, 0, zi]])[0]
-            p2 = prj([[ W/2, 0, zi]])[0]
-            cv2.line(canvas, tuple(p1), tuple(p2), joint_col, 1, lineType=cv2.LINE_AA)
-        for xi in np.linspace(-W/2, W/2, grid_steps):
-            p1 = prj([[xi, 0, -D/2]])[0]
-            p2 = prj([[xi, 0,  D/2]])[0]
-            cv2.line(canvas, tuple(p1), tuple(p2), joint_col, 1, lineType=cv2.LINE_AA)
+    steps = _FLOOR_GRID_STEPS.get(f_type)
+    if steps is None:
+        return
+    z_steps, x_steps = steps
+    for zi in np.linspace(-D/2, D/2, z_steps):
+        p1 = prj([[-W/2, 0, zi]])[0]
+        p2 = prj([[ W/2, 0, zi]])[0]
+        cv2.line(canvas, tuple(p1), tuple(p2), joint_col, 1, lineType=cv2.LINE_AA)
+    for xi in np.linspace(-W/2, W/2, x_steps):
+        p1 = prj([[xi, 0, -D/2]])[0]
+        p2 = prj([[xi, 0,  D/2]])[0]
+        cv2.line(canvas, tuple(p1), tuple(p2), joint_col, 1, lineType=cv2.LINE_AA)
 
 
 def _draw_baseboards(canvas, prj, W, D, bx, bz):
