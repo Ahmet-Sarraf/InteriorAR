@@ -16,7 +16,7 @@ Bu proje, iç mimarların ve tasarımcıların boş mekanlarda herhangi bir fizi
    * **Gerçek 3B Zemin Sınırları & Duvara Otomatik Hizalama:** Mobilyalar 3B duvarların içinden geçemez; duvara yaklaştırılan koltuk, yatak, dolap ve masalar duvara mıknatıslı yapışır ve otomatik olarak duvara paralel döner.
 2. **Çok Katmanlı Yükseklik (Masaüstü Eşyalar) & Çarpışma Kontrolü:**
    * **Masaüstü / Üst Yüzey İstifleme:** Dizüstü bilgisayar, monitör, TV, abajur, kitap veya küçük bitkiler bir masa, sehpa, TV ünitesi veya komodin üzerine bırakıldığında otomatik olarak yüzey yüksekliğine (`elevation_px`) çıkar.
-   * **Gerçek Taban Gölgesi (Convex Hull) & Çarpışma Uyarısı:** Her 3B model kendi gerçek taban izdüşümüyle (dışbükey zarf) zemine gölge düşürür. İki zemin mobilyası üst üste bindiğinde **`ÇARPIŞMA UYARISI!`** verir.
+   * **Gerçek Taban İzi (Convex Hull) & Çarpışma Uyarısı:** Her 3B model kendi gerçek taban izdüşümünü (dışbükey zarf) hesaplar. İki zemin mobilyası üst üste bindiğinde **`ÇARPIŞMA UYARISI!`** verir.
 3. **One-Euro Filter (1€ Filter) Hava Faresi & Tam Türkçe Arayüz:**
    * **Hıza Duyarlı Adaptif İmleç:** El sabitken titremeyi tamamen sıfırlar, el hızlı hareket ederken gecikmesiz (zero-lag) takip eder.
    * **TrueType Türkçe Font Motoru:** Tüm arayüzde önbellekli, yüksek çözünürlüklü Türkçe karakter desteği (`Ç, Ğ, İ, Ö, Ş, Ü, °, m²`).
@@ -37,7 +37,7 @@ InteriorAR/
 │   ├── cursor.py          # One-Euro Filter (1€) Air Mouse ve dinamik şekil değiştiren imleç
 │   ├── hand_tracker.py    # MediaPipe Tasks Vision (VIDEO modu) çift el takibi
 │   ├── gesture.py         # Dwell-time (bekleme süresi) ve uzamsal etkileşim matematiği
-│   ├── furniture.py       # 3D OBJ yükleyici, Convex-Hull gölge, katmanlı yükseklik ve çarpışma
+│   ├── furniture.py       # 3D OBJ yükleyici, Convex-Hull taban izi, katmanlı yükseklik ve çarpışma
 │   ├── catalog.py         # 120 mobilya için Türkçe isimlendirme ve kategori motoru
 │   ├── drawer.py          # Kaydırılabilir ve sayfalanabilir alt mobilya çekmecesi
 │   ├── templates.py       # Hazır oda şablonları, Undo/Redo yığını ve çoklu JSON kayıt sistemi
@@ -82,7 +82,7 @@ python3 -m unittest discover -s tests -v
   * `SAĞ EL (İşaret Parmağı)`: Ekranda ana fare imlecini hareket ettirir
   * `SAĞ EL (1. Çimdik)`: Mobilyayı tutar ve sürükler (duvarlarla ve diğer eşyalarla akıllı hizalanır)
   * `SAĞ EL (2. Çimdik)`: Mobilyayı yerine bırakır ve sabitler
-  * `SOL EL (1. Çimdik -> Hareket -> 2. Çimdik)`: Sağ elden bağımsız olarak; **Yukarı/Aşağı** hareketle mobilyayı **büyütür/küçültür**, **Sağa/Sola** hareketle **360° döndürür**
+  * `SOL EL (Çimdik Basılı Tut -> Sürükle -> Bırak)`: Sağ elden bağımsız olarak; **Yukarı/Aşağı** hareketle mobilyayı **büyütür/küçültür**, **Sağa/Sola** hareketle **360° döndürür**, çimdiği bırakınca anında sabitler (kademeli çekmeye uygundur)
   * `Üst Araç Çubuğu`: Sağ el imleciyle `0.85 sn` bekleyerek veya çimdikleyerek tüm oda, görünüm, şablon, geri/ileri al ve kayıt araçlarını tetikler
   * `1.8 sn Eşya Üzerinde Bekle`: Renk, 45° Döndürme ve **+Kopyala** Menüsünü açar
 * **Klavye Kısayolları:**
