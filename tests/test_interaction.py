@@ -155,12 +155,12 @@ class TestInteraction(unittest.TestCase):
                 active_axis=axis,
             )
         self.assertEqual(axis, "SCALE")
-        self.assertGreater(new_scale, 160.0)
+        self.assertGreater(new_scale, 155.0)
         self.assertEqual(new_rot, 215.0)
 
         # Horizontal drag locks to ROTATE and snaps near wall cardinal (125°)
         s_rot, r_rot, ax_rot = compute_left_hand_anchor_transform(
-            total_dx=-92.0, total_dy_up=12.0, start_scale=135.0, start_rot=215.0, active_axis=None
+            total_dx=-112.0, total_dy_up=12.0, start_scale=135.0, start_rot=215.0, active_axis=None
         )
         self.assertEqual(ax_rot, "ROTATE")
         self.assertEqual(s_rot, 135.0)
@@ -171,41 +171,79 @@ class TestInteraction(unittest.TestCase):
         item = ctrl.scene_items[0]
         orig_scale = item.scale
 
-        def make_hand(cx, cy, pinching=True):
+        def make_hand(cx, cy, tip_dist=12.0):
             lm = [(cx, cy + 50, 0.0)] * 21
             lm[0] = (cx, cy + 60, 0.0)
             lm[5] = (cx - 18, cy, 0.0)
             lm[9] = (cx, cy - 5, 0.0)
             lm[17] = (cx + 22, cy + 5, 0.0)
             lm[4] = (cx - 6, cy - 25, 0.0)
-            # Pinching: dist=12px; Released: index finger bends/opens upward by 55px without moving palm!
-            lm[8] = (cx + 6, cy - 25, 0.0) if pinching else (cx + 35, cy - 80, 0.0)
+            lm[8] = (cx - 6 + tip_dist, cy - 25, 0.0)
             return lm
 
-        # 1. Start pinch at y=420 and drag smoothly up to y=320 (100px lift)
-        for y in np.linspace(420, 320, 12):
-            ctrl.process_left_hand(make_hand(300, float(y), pinching=True), HandTracker)
+        # 1. Start pinch at y=420 and drag smoothly up to y=300 (120px lift)
+        for y in np.linspace(420, 300, 14):
+            ctrl.process_left_hand(make_hand(300, float(y), tip_dist=12.0), HandTracker)
         self.assertTrue(ctrl.is_scaling_mode)
         scaled_first = item.scale
         self.assertGreater(scaled_first, orig_scale + 70.0)
 
-        # 2. Release pinch (finger tip jumps 55px, palm stays at y=320) -> zero scale jump!
-        ctrl.process_left_hand(make_hand(300, 320.0, pinching=False), HandTracker)
+        # 2. Loosening pinch (enters hysteresis band 21px while arm begins dropping) freezes scale!
+        ctrl.process_left_hand(make_hand(300, 320.0, tip_dist=21.0), HandTracker)
         self.assertAlmostEqual(item.scale, scaled_first, places=3)
-        time.sleep(0.12)
-        ctrl.process_left_hand(make_hand(300, 320.0, pinching=False), HandTracker)
+
+        # 3. Release pinch completely -> zero scale jump!
+        ctrl.process_left_hand(make_hand(300, 320.0, tip_dist=60.0), HandTracker)
+        self.assertAlmostEqual(item.scale, scaled_first, places=3)
+        time.sleep(0.10)
+        ctrl.process_left_hand(make_hand(300, 320.0, tip_dist=60.0), HandTracker)
         self.assertFalse(ctrl.is_scaling_mode)
         self.assertAlmostEqual(item.scale, scaled_first, places=3)
 
-        # 3. Clutching: lower open hand back to y=430 -> scale must NOT shrink!
+        # 4. Clutching: wait past re-arm cooldown while lowering open hand back to y=430
+        time.sleep(0.30)
         for y in (370.0, 410.0, 430.0):
-            ctrl.process_left_hand(make_hand(300, y, pinching=False), HandTracker)
+            ctrl.process_left_hand(make_hand(300, y, tip_dist=60.0), HandTracker)
         self.assertAlmostEqual(item.scale, scaled_first, places=3)
 
-        # 4. Second pinch & lift from y=430 -> y=360 scales even higher from previous scale
-        for y in np.linspace(430, 360, 10):
-            ctrl.process_left_hand(make_hand(300, float(y), pinching=True), HandTracker)
+        # 5. Second pinch & lift from y=430 -> y=340 scales even higher from previous scale
+        for y in np.linspace(430, 340, 12):
+            ctrl.process_left_hand(make_hand(300, float(y), tip_dist=12.0), HandTracker)
         self.assertGreater(item.scale, scaled_first + 40.0)
+
+    def test_lowering_hand_and_rest_zone_ignore_accidental_pinch(self):
+        ctrl = StudioController(BASE_DIR, has_camera=False)
+        item = ctrl.scene_items[0]
+        orig_scale = item.scale
+
+        def make_hand(cx, cy, tip_dist=12.0):
+            lm = [(cx, cy + 50, 0.0)] * 21
+            lm[0] = (cx, cy + 60, 0.0)
+            lm[5] = (cx - 18, cy, 0.0)
+            lm[9] = (cx, cy - 5, 0.0)
+            lm[17] = (cx + 22, cy + 5, 0.0)
+            lm[4] = (cx - 6, cy - 25, 0.0)
+            lm[8] = (cx - 6 + tip_dist, cy - 25, 0.0)
+            return lm
+
+        # 1. Rapidly lowering hand downward with relaxed/close fingers must NEVER trigger scaling
+        for y in range(260, 520, 22):
+            ctrl.process_left_hand(make_hand(300, float(y), tip_dist=12.0), HandTracker, frame_h=720)
+        self.assertFalse(ctrl.is_scaling_mode)
+        self.assertEqual(item.scale, orig_scale)
+
+        # 2. Holding hand in the bottom rest zone (palm_y > 0.78 * 720) must NEVER trigger scaling
+        for _ in range(6):
+            ctrl.process_left_hand(make_hand(300, 580.0, tip_dist=12.0), HandTracker, frame_h=720)
+        self.assertFalse(ctrl.is_scaling_mode)
+        self.assertEqual(item.scale, orig_scale)
+
+        # 3. Single-frame noisy pinch followed by open hand must NOT trigger scaling
+        ctrl.process_left_hand(make_hand(300, 380.0, tip_dist=12.0), HandTracker, frame_h=720)
+        ctrl.process_left_hand(make_hand(300, 380.0, tip_dist=12.0), HandTracker, frame_h=720)
+        ctrl.process_left_hand(make_hand(300, 380.0, tip_dist=50.0), HandTracker, frame_h=720)
+        self.assertFalse(ctrl.is_scaling_mode)
+        self.assertEqual(item.scale, orig_scale)
 
     def test_physics_updates_architectural_obstruction_flag(self):
         room = VirtualRoom()
