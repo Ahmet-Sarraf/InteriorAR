@@ -1,215 +1,94 @@
 """
-Templates & Scene Management Module
-Provides ready-made interior room templates (Modern Salon, Çalışma Odası, Yatak Odası),
-JSON scene save/load persistence with multi-slot support, Undo & Redo history stacks,
-and clean high-res snapshot export.
+Şablonlar ve Sahne Geçmişi Modülü
+Hazır iç mekan şablonlarını (Modern Salon, Çalışma Odası, Yatak Odası), çok yuvalı
+JSON kaydet/yükle işlemlerini, Geri/İleri Al (Undo/Redo) yığınını ve fotoğraf/CSV çıktısını yönetir.
 """
 
-import os
 import csv
 import json
+import os
 import time
 import cv2
 from src.catalog import determine_category
 from src.furniture import FurnitureItem, render_scene_items
+from src.room import VirtualRoom
 from src.text_renderer import put_text
 
 
-class RoomTemplates:
-    """Curated multi-item 3D room presets with coordinated positions, angles, scales, and colors."""
+def _load_presets():
+    """assets/presets.json dosyasından hazır oda şablonlarını yükler."""
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    presets_path = os.path.join(base_dir, "assets", "presets.json")
+    if not os.path.exists(presets_path):
+        return {}
+    with open(presets_path, "r", encoding="utf-8") as f:
+        return json.load(f)
 
-    PRESETS = {
-        "salon": {
-            "title": "Modern Salon",
-            "items": [
-                {
-                    "name": "Dikdörtgen Halı",
-                    "obj_file": "rugRectangle.obj",
-                    "pos": [640, 485],
-                    "scale": 210.0,
-                    "rotation_y": 215.0,
-                    "custom_color": [175, 215, 235]  # Warm Beige
-                },
-                {
-                    "name": "Tasarım Kanepe",
-                    "obj_file": "loungeDesignSofa.obj",
-                    "pos": [530, 400],
-                    "scale": 155.0,
-                    "rotation_y": 215.0,
-                    "custom_color": [220, 110, 40]   # Royal Blue
-                },
-                {
-                    "name": "Cam Orta Sehpa",
-                    "obj_file": "tableCoffeeGlass.obj",
-                    "pos": [640, 485],
-                    "scale": 120.0,
-                    "rotation_y": 215.0,
-                    "custom_color": None
-                },
-                {
-                    "name": "Modern Berjer",
-                    "obj_file": "chairModernCushion.obj",
-                    "pos": [790, 465],
-                    "scale": 125.0,
-                    "rotation_y": 130.0,
-                    "custom_color": [45, 45, 215]    # Ruby Red
-                },
-                {
-                    "name": "Yuvarlak Lambader",
-                    "obj_file": "lampRoundFloor.obj",
-                    "pos": [380, 395],
-                    "scale": 145.0,
-                    "rotation_y": 215.0,
-                    "custom_color": [175, 215, 235]
-                },
-                {
-                    "name": "Büyük Saksı Bitkisi",
-                    "obj_file": "pottedPlant.obj",
-                    "pos": [890, 410],
-                    "scale": 105.0,
-                    "rotation_y": 215.0,
-                    "custom_color": [50, 160, 45]
-                }
-            ]
-        },
-        "ofis": {
-            "title": "Çalışma Odası",
-            "items": [
-                {
-                    "name": "Yuvarlak Halı",
-                    "obj_file": "rugRound.obj",
-                    "pos": [640, 485],
-                    "scale": 195.0,
-                    "rotation_y": 215.0,
-                    "custom_color": [50, 50, 50]     # Charcoal
-                },
-                {
-                    "name": "Açık Kitaplık",
-                    "obj_file": "bookcaseOpen.obj",
-                    "pos": [430, 395],
-                    "scale": 145.0,
-                    "rotation_y": 215.0,
-                    "custom_color": [175, 215, 235]
-                },
-                {
-                    "name": "Çalışma Masası",
-                    "obj_file": "desk.obj",
-                    "pos": [610, 440],
-                    "scale": 145.0,
-                    "rotation_y": 215.0,
-                    "custom_color": None
-                },
-                {
-                    "name": "Dizüstü Bilgisayar",
-                    "obj_file": "laptop.obj",
-                    "pos": [610, 440],
-                    "scale": 65.0,
-                    "rotation_y": 215.0,
-                    "elevation_px": 34.0,
-                    "custom_color": None
-                },
-                {
-                    "name": "Çalışma Koltuğu",
-                    "obj_file": "chairDesk.obj",
-                    "pos": [665, 495],
-                    "scale": 115.0,
-                    "rotation_y": 35.0,              # Facing desk
-                    "custom_color": [220, 110, 40]
-                },
-                {
-                    "name": "Konfor Dinlenme Koltuğu",
-                    "obj_file": "loungeChairRelax.obj",
-                    "pos": [820, 465],
-                    "scale": 125.0,
-                    "rotation_y": 140.0,
-                    "custom_color": [50, 160, 45]    # Forest Green
-                },
-                {
-                    "name": "Kare Lambader",
-                    "obj_file": "lampSquareFloor.obj",
-                    "pos": [885, 395],
-                    "scale": 145.0,
-                    "rotation_y": 215.0,
-                    "custom_color": None
-                }
-            ]
-        },
-        "yatak": {
-            "title": "Yatak Odası",
-            "items": [
-                {
-                    "name": "Oval Kenarlı Halı",
-                    "obj_file": "rugRounded.obj",
-                    "pos": [640, 490],
-                    "scale": 220.0,
-                    "rotation_y": 215.0,
-                    "custom_color": [175, 215, 235]
-                },
-                {
-                    "name": "Kapaklı Gardırop",
-                    "obj_file": "bookcaseClosedDoors.obj",
-                    "pos": [385, 435],
-                    "scale": 150.0,
-                    "rotation_y": 125.0,
-                    "custom_color": None
-                },
-                {
-                    "name": "Sol Komodin",
-                    "obj_file": "cabinetBedDrawerTable.obj",
-                    "pos": [520, 410],
-                    "scale": 68.0,
-                    "rotation_y": 215.0,
-                    "custom_color": None
-                },
-                {
-                    "name": "Çift Kişilik Yatak",
-                    "obj_file": "bedDouble.obj",
-                    "pos": [640, 445],
-                    "scale": 165.0,
-                    "rotation_y": 215.0,
-                    "custom_color": [220, 110, 40]
-                },
-                {
-                    "name": "Sağ Komodin",
-                    "obj_file": "cabinetBedDrawerTable.obj",
-                    "pos": [760, 470],
-                    "scale": 68.0,
-                    "rotation_y": 215.0,
-                    "custom_color": None
-                },
-                {
-                    "name": "Büyük Saksı Bitkisi",
-                    "obj_file": "pottedPlant.obj",
-                    "pos": [885, 415],
-                    "scale": 105.0,
-                    "rotation_y": 215.0,
-                    "custom_color": [50, 160, 45]
-                }
-            ]
-        }
-    }
+
+class RoomTemplates:
+    """Konum, açı, ölçek ve renkleri uyumlu hazır 3B oda şablonlarını sağlar."""
+
+    PRESETS = _load_presets()
 
     @classmethod
-    def load_preset(cls, preset_key, models_dir, top_down_mode=False, room=None):
-        """Instantiates and returns a list of FurnitureItem objects for the given preset key."""
+    def load_preset(cls, preset_key, models_dir, top_down_mode=False, room=None, ar_camera_mode=False):
+        """
+        Verilen şablon anahtarı için FurnitureItem listesini ve başlığını oluşturur.
+        Şablon koordinatları Standart Salon ve 215° referans açısından tanımlandığı için,
+        oda döndürülmüşse, boyutu farklıysa veya 2B/AR modundaysa (u, v) üzerinden dönüştürür.
+        """
         preset = cls.PRESETS.get(preset_key)
         if not preset:
             return [], "Bilinmeyen Şablon"
 
-        items = []
-        for data in preset["items"]:
-            obj_path = os.path.join(models_dir, data["obj_file"])
-            if os.path.exists(obj_path):
-                items.append(FurnitureItem.from_dict(data, models_dir, top_down_mode=top_down_mode))
+        items = [
+            FurnitureItem.from_dict(data, models_dir, top_down_mode=False)
+            for data in preset["items"]
+            if os.path.exists(os.path.join(models_dir, data["obj_file"]))
+        ]
 
-        if top_down_mode and room is not None:
-            room.convert_scene_positions(items, from_top_down=False, to_top_down=True)
+        if room is None:
+            if top_down_mode:
+                for it in items:
+                    it.rotation_x = 89.0
+            return items, preset["title"]
+
+        ref_room = VirtualRoom(size_idx=0, view_angle_idx=0)
+        scale_ratio = room.get_px_per_meter() / max(1.0, ref_room.get_px_per_meter())
+        needs_remap = (
+            top_down_mode
+            or ar_camera_mode
+            or (room.size_idx != 0)
+            or (room.view_angle_idx != 0)
+        )
+
+        if needs_remap:
+            pitch_to, _ = room.get_effective_view_params(ar_camera_mode)
+            for it in items:
+                off_ref = it.get_ground_offset_y(top_down_mode=False, pitch_deg=16.0)
+                u, v = ref_room.screen_to_room_uv(
+                    it.pos[0], it.pos[1] + off_ref, top_down_mode=False
+                )
+                if scale_ratio != 1.0:
+                    it.scale = max(45.0, min(350.0, it.scale * scale_ratio))
+                    it.elevation_px = float(it.elevation_px) * scale_ratio
+                lim = 0.49 if it.is_wall_item else 0.46
+                u = max(-lim, min(lim, u))
+                v = max(-lim, min(lim, v))
+                off_to = it.get_ground_offset_y(top_down_mode=top_down_mode, pitch_deg=pitch_to)
+                gx_out, gy_out = room.room_uv_to_screen(
+                    u, v, top_down_mode=top_down_mode, ar_camera_mode=ar_camera_mode
+                )
+                it.pos[0] = float(gx_out)
+                it.pos[1] = float(gy_out - off_to)
+                it.rotation_x = 89.0 if top_down_mode else float(pitch_to)
 
         return items, preset["title"]
 
 
 class SceneHistory:
-    """Manages Undo & Redo history stacks, multi-slot JSON persistence, and clean snapshot export."""
+    """Undo/Redo geçmişini, 3 yuvalı JSON kaydını ve temiz görüntü/CSV dışa aktarımını yönetir."""
+
     def __init__(self, base_dir, max_steps=30):
         self.base_dir = base_dir
         self.max_steps = max_steps
@@ -222,10 +101,12 @@ class SceneHistory:
         self.default_save_path = os.path.join(self.designs_dir, "kayitli_oda.json")
 
     def cycle_slot(self):
+        """Aktif kayıt yuvasını 1 -> 2 -> 3 -> 1 şeklinde değiştirir."""
         self.active_slot = (self.active_slot % 3) + 1
         return self.active_slot
 
     def get_slot_path(self, slot=None):
+        """Seçili kayıt yuvasına ait JSON dosya yolunu döner."""
         s = slot if slot is not None else self.active_slot
         if s == 1:
             return self.default_save_path
@@ -247,7 +128,7 @@ class SceneHistory:
         }
 
     def push_undo(self, scene_items, room=None, clear_redo=True, top_down_mode=False, ar_camera_mode=False):
-        """Saves current scene state onto the undo stack before a mutating operation."""
+        """Değişiklik öncesinde güncel sahne durumunu Undo yığınına kaydeder."""
         state = self._serialize_state(
             scene_items, room=room, top_down_mode=top_down_mode, ar_camera_mode=ar_camera_mode
         )
@@ -259,38 +140,31 @@ class SceneHistory:
         if clear_redo:
             self.redo_stack.clear()
 
-    def pop_undo(self, models_dir, top_down_mode=False, room=None, current_items=None, ar_camera_mode=False):
-        """Restores and returns the previous scene_items list from the undo stack, pushing current onto redo."""
-        if not self.undo_stack:
+    def _step_history(self, pop_stack, push_stack, models_dir, top_down_mode, room, current_items, ar_camera_mode):
+        if not pop_stack:
             return None
         if current_items is not None:
             curr_state = self._serialize_state(
                 current_items, room=room, top_down_mode=top_down_mode, ar_camera_mode=ar_camera_mode
             )
-            self.redo_stack.append(curr_state)
-            if len(self.redo_stack) > self.max_steps:
-                self.redo_stack.pop(0)
-
-        state = self.undo_stack.pop()
+            push_stack.append(curr_state)
+            if len(push_stack) > self.max_steps:
+                push_stack.pop(0)
+        state = pop_stack.pop()
         return self._restore_state(
             state, models_dir, top_down_mode=top_down_mode, room=room, ar_camera_mode=ar_camera_mode
         )
 
-    def pop_redo(self, models_dir, top_down_mode=False, room=None, current_items=None, ar_camera_mode=False):
-        """Restores and returns the next scene_items list from the redo stack."""
-        if not self.redo_stack:
-            return None
-        if current_items is not None:
-            curr_state = self._serialize_state(
-                current_items, room=room, top_down_mode=top_down_mode, ar_camera_mode=ar_camera_mode
-            )
-            self.undo_stack.append(curr_state)
-            if len(self.undo_stack) > self.max_steps:
-                self.undo_stack.pop(0)
+    def pop_undo(self, models_dir, top_down_mode=False, room=None, current_items=None, ar_camera_mode=False):
+        """Undo yığınından bir önceki sahneyi geri yükler ve mevcut sahneyi Redo yığınına atar."""
+        return self._step_history(
+            self.undo_stack, self.redo_stack, models_dir, top_down_mode, room, current_items, ar_camera_mode
+        )
 
-        state = self.redo_stack.pop()
-        return self._restore_state(
-            state, models_dir, top_down_mode=top_down_mode, room=room, ar_camera_mode=ar_camera_mode
+    def pop_redo(self, models_dir, top_down_mode=False, room=None, current_items=None, ar_camera_mode=False):
+        """Redo yığınından bir sonraki sahneyi geri yükler."""
+        return self._step_history(
+            self.redo_stack, self.undo_stack, models_dir, top_down_mode, room, current_items, ar_camera_mode
         )
 
     @staticmethod
@@ -326,7 +200,7 @@ class SceneHistory:
         return items
 
     def save_to_disk(self, scene_items, room=None, slot=None, top_down_mode=False, ar_camera_mode=False):
-        """Saves current scene to designs/kayitli_oda.json (or active slot)."""
+        """Mevcut sahneyi aktif kayıt yuvasına JSON olarak yazar."""
         os.makedirs(self.designs_dir, exist_ok=True)
         target_path = self.get_slot_path(slot)
         payload = {
@@ -342,7 +216,7 @@ class SceneHistory:
         return target_path
 
     def load_from_disk(self, models_dir, top_down_mode=False, room=None, slot=None, ar_camera_mode=False):
-        """Loads scene from designs/kayitli_oda.json (or active slot) if it exists."""
+        """Aktif kayıt yuvasındaki JSON dosyasını okuyup sahneyi yükler."""
         target_path = self.get_slot_path(slot)
         if not os.path.exists(target_path):
             return None
@@ -353,7 +227,7 @@ class SceneHistory:
         )
 
     def export_snapshot(self, base_canvas, scene_items, top_down_mode=False, room=None, ar_camera_mode=False):
-        """Renders a clean, HUD-free architectural image of the room and saves to snapshots/."""
+        """HUD ve imleç olmadan temiz mimari sahne görüntüsünü snapshots/ klasörüne kaydeder."""
         os.makedirs(self.snapshots_dir, exist_ok=True)
         clean_frame = base_canvas.copy()
         room_yaw = room.camera_yaw if room is not None else 215.0
@@ -369,6 +243,7 @@ class SceneHistory:
             target_pitch=target_pitch,
             room_yaw=room_yaw,
             room=room,
+            ar_camera_mode=ar_camera_mode,
         )
         for it, was_g in zip(scene_items, saved_grabbed):
             it.is_grabbed = was_g
@@ -385,9 +260,8 @@ class SceneHistory:
 
     def export_bom(self, scene_items, room=None):
         """
-        Exports a grouped Bill of Materials (Malzeme & Eşya Listesi) CSV file to exports/
-        with calibrated metric dimensions (cm), quantities, placement type, and hex color.
-        Returns (out_path, fname, unique_line_count, total_item_count).
+        Sahnedeki eşyaları metrik boyutları (cm), adetleri, yerleşim türü ve renk koduyla
+        gruplayarak exports/ klasörüne CSV malzeme listesi olarak aktarır.
         """
         os.makedirs(self.exports_dir, exist_ok=True)
         fname = f"malzeme_listesi_{time.strftime('%Y%m%d_%H%M%S')}.csv"
