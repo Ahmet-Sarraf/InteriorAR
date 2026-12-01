@@ -256,6 +256,18 @@ class HandTracker:
         return float((np.linalg.norm(m5 - w0) + np.linalg.norm(m9 - w0) + np.linalg.norm(m17 - w0)) / 3.0)
 
     @staticmethod
+    def get_stable_palm_anchor(landmarks):
+        """
+        Çimdik açma/kapama sırasında parmak uçlarının bükülmesinden etkilenmeyen
+        kararlı avuç/tarak merkezi koordinatını (x, y) döner.
+        """
+        if not landmarks or len(landmarks) < 21:
+            return None
+        x = (float(landmarks[0][0]) + float(landmarks[5][0]) + float(landmarks[9][0])) / 3.0
+        y = (float(landmarks[0][1]) + float(landmarks[5][1]) + float(landmarks[9][1])) / 3.0
+        return (x, y)
+
+    @staticmethod
     def get_pinch(landmarks, threshold_px=42, adaptive=False, was_pinching=False):
         """
         Başparmak ucu (4) ile işaret parmağı ucu (8) arasındaki mesafeden
@@ -270,8 +282,8 @@ class HandTracker:
 
         if adaptive:
             palm_sz = HandTracker.get_hand_depth_size(landmarks)
-            on_thresh = min(46.0, max(34.0, palm_sz * 0.36))
-            off_thresh = on_thresh + 9.0
+            on_thresh = min(48.0, max(35.0, palm_sz * 0.38))
+            off_thresh = on_thresh + 14.0
         else:
             on_thresh = float(threshold_px)
             off_thresh = float(threshold_px) + 8.0
