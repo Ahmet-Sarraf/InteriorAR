@@ -282,8 +282,11 @@ class HandTracker:
 
         if adaptive:
             palm_sz = HandTracker.get_hand_depth_size(landmarks)
-            on_thresh = min(48.0, max(35.0, palm_sz * 0.38))
-            off_thresh = on_thresh + 14.0
+            if palm_sz < 20.0:
+                center = (thumb_tip + index_tip) / 2
+                return False, int(center[0]), int(center[1]), dist
+            on_thresh = min(38.0, max(18.0, palm_sz * 0.26))
+            off_thresh = on_thresh + min(10.0, max(6.0, palm_sz * 0.08))
         else:
             on_thresh = float(threshold_px)
             off_thresh = float(threshold_px) + 8.0
@@ -292,3 +295,12 @@ class HandTracker:
         is_pinching = (dist < eff_thresh)
         center = (thumb_tip + index_tip) / 2
         return is_pinching, int(center[0]), int(center[1]), dist
+
+    @staticmethod
+    def is_pinch_loosening(landmarks, pinch_dist):
+        """Parmakların çimdikten açılmaya başladığını (on_thresh sınırını geçtiğini) kontrol eder."""
+        if not landmarks or len(landmarks) < 21:
+            return True
+        palm_sz = HandTracker.get_hand_depth_size(landmarks)
+        on_thresh = min(38.0, max(18.0, palm_sz * 0.26))
+        return float(pinch_dist) >= on_thresh
