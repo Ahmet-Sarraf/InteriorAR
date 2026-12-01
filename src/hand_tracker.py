@@ -91,6 +91,15 @@ class HandTracker:
             self._prev_left_palm = None
             return None, None
 
+
+        parsed = self._parse_detected_hands(w, h)
+        if len(parsed) >= 2:
+            return self._assign_two_hands(parsed)
+        if parsed:
+            return self._assign_one_hand(parsed[0], w)
+        return None, None
+
+    def _parse_detected_hands(self, w, h):
         parsed = []
         handedness_list = getattr(self.results, "handedness", None) or []
 
@@ -117,80 +126,77 @@ class HandTracker:
                 "mp_label": mp_label,
                 "mp_score": mp_score
             })
+        return parsed
 
-        right_hand = None
-        left_hand = None
+    def _assign_two_hands(self, parsed):
+        assigned_two = False
+        h0, h1 = parsed[0], parsed[-1]
+        if len(parsed) == 2 and self._prev_left_palm is not None and self._prev_right_palm is not None:
+            d_normal = (
+                float(np.hypot(h0["palm"][0] - self._prev_left_palm[0], h0["palm"][1] - self._prev_left_palm[1]))
+                + float(np.hypot(h1["palm"][0] - self._prev_right_palm[0], h1["palm"][1] - self._prev_right_palm[1]))
+            )
+            d_swapped = (
+                float(np.hypot(h1["palm"][0] - self._prev_left_palm[0], h1["palm"][1] - self._prev_left_palm[1]))
+                + float(np.hypot(h0["palm"][0] - self._prev_right_palm[0], h0["palm"][1] - self._prev_right_palm[1]))
+            )
+            if min(d_normal, d_swapped) < 260.0 and abs(d_normal - d_swapped) > 25.0:
+                if d_normal <= d_swapped:
+                    left_info, right_info = h0, h1
+                else:
+                    left_info, right_info = h1, h0
+                assigned_two = True
 
-        if len(parsed) >= 2:
-            # İki el de önceki karede takip edildiyse zamansal avuç sürekliliğini tercih et
-            assigned_two = False
-            h0, h1 = parsed[0], parsed[-1]
-            if len(parsed) == 2 and self._prev_left_palm is not None and self._prev_right_palm is not None:
-                d_normal = (
-                    float(np.hypot(h0["palm"][0] - self._prev_left_palm[0], h0["palm"][1] - self._prev_left_palm[1]))
-                    + float(np.hypot(h1["palm"][0] - self._prev_right_palm[0], h1["palm"][1] - self._prev_right_palm[1]))
-                )
-                d_swapped = (
-                    float(np.hypot(h1["palm"][0] - self._prev_left_palm[0], h1["palm"][1] - self._prev_left_palm[1]))
-                    + float(np.hypot(h0["palm"][0] - self._prev_right_palm[0], h0["palm"][1] - self._prev_right_palm[1]))
-                )
-                if min(d_normal, d_swapped) < 260.0 and abs(d_normal - d_swapped) > 25.0:
-                    if d_normal <= d_swapped:
-                        left_info, right_info = h0, h1
-                    else:
-                        left_info, right_info = h1, h0
+        # Aksi halde her iki etiket de belirgin ve yüksek güvenliyse MediaPipe etiketine güven
+        if not assigned_two and len(parsed) == 2:
+            l0, l1 = h0["mp_label"], h1["mp_label"]
+            if l0 in ("LEFT", "RIGHT") and l1 in ("LEFT", "RIGHT") and l0 != l1:
+                if min(h0["mp_score"], h1["mp_score"]) >= 0.65:
+                    left_info = h0 if l0 == "LEFT" else h1
+                    right_info = h1 if l0 == "LEFT" else h0
                     assigned_two = True
 
-            # Aksi halde her iki etiket de belirgin ve yüksek güvenliyse MediaPipe etiketine güven
-            if not assigned_two and len(parsed) == 2:
-                l0, l1 = h0["mp_label"], h1["mp_label"]
-                if l0 in ("LEFT", "RIGHT") and l1 in ("LEFT", "RIGHT") and l0 != l1:
-                    if min(h0["mp_score"], h1["mp_score"]) >= 0.65:
-                        left_info = h0 if l0 == "LEFT" else h1
-                        right_info = h1 if l0 == "LEFT" else h0
-                        assigned_two = True
+        # Yedek olarak ekranın yatay sırasını kullan
+        if not assigned_two:
+            parsed.sort(key=lambda item: item["palm"][0])
+            left_info = parsed[0]
+            right_info = parsed[-1]
 
-            # Yedek olarak ekranın yatay sırasını kullan
-            if not assigned_two:
-                parsed.sort(key=lambda item: item["palm"][0])
-                left_info = parsed[0]
-                right_info = parsed[-1]
+        left_hand = left_info["landmarks"]
+        right_hand = right_info["landmarks"]
+        self._prev_left_palm = left_info["palm"]
+        self._prev_right_palm = right_info["palm"]
+        return right_hand, left_hand
 
-            left_hand = left_info["landmarks"]
-            right_hand = right_info["landmarks"]
-            self._prev_left_palm = left_info["palm"]
-            self._prev_right_palm = right_info["palm"]
+    def _assign_one_hand(self, h_info, w):
+        right_hand = left_hand = None
+        px, py = h_info["palm"]
+        assigned = h_info["mp_label"]
 
-        elif len(parsed) == 1:
-            h_info = parsed[0]
-            px, py = h_info["palm"]
-            assigned = h_info["mp_label"]
+        d_right = (
+            float(np.hypot(px - self._prev_right_palm[0], py - self._prev_right_palm[1]))
+            if self._prev_right_palm is not None else 9999.0
+        )
+        d_left = (
+            float(np.hypot(px - self._prev_left_palm[0], py - self._prev_left_palm[1]))
+            if self._prev_left_palm is not None else 9999.0
+        )
 
-            d_right = (
-                float(np.hypot(px - self._prev_right_palm[0], py - self._prev_right_palm[1]))
-                if self._prev_right_palm is not None else 9999.0
-            )
-            d_left = (
-                float(np.hypot(px - self._prev_left_palm[0], py - self._prev_left_palm[1]))
-                if self._prev_left_palm is not None else 9999.0
-            )
+        if d_right < 135.0 and d_right < d_left:
+            assigned = "RIGHT"
+        elif d_left < 135.0 and d_left < d_right:
+            assigned = "LEFT"
+        elif assigned is None:
+            assigned = "RIGHT" if px >= (w * 0.45) else "LEFT"
 
-            if d_right < 135.0 and d_right < d_left:
-                assigned = "RIGHT"
-            elif d_left < 135.0 and d_left < d_right:
-                assigned = "LEFT"
-            elif assigned is None:
-                assigned = "RIGHT" if px >= (w * 0.45) else "LEFT"
-
-            if assigned == "RIGHT":
-                right_hand = h_info["landmarks"]
-                self._prev_right_palm = (px, py)
-                self._prev_left_palm = None
-            else:
-                left_hand = h_info["landmarks"]
-                self._prev_left_palm = (px, py)
-                self._prev_right_palm = None
-
+        if assigned == "RIGHT":
+            right_hand = h_info["landmarks"]
+            self._prev_right_palm = (px, py)
+            self._prev_left_palm = None
+        else:
+            left_hand = h_info["landmarks"]
+            self._prev_left_palm = (px, py)
+            self._prev_right_palm = None
         return right_hand, left_hand
 
     def draw_landmarks(self, frame, hands=None):

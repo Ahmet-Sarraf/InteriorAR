@@ -76,6 +76,44 @@ def _create_mouse_callback(mouse_state):
     return on_mouse
 
 
+def _read_camera_frame(ctrl, cap, blank_frame):
+    if not ctrl.has_camera or cap is None:
+        return blank_frame
+    ret, raw_frame = cap.read()
+    if not ret:
+        print("[WARN] Kameradan görüntü alınamadı, fare moduna geçiliyor.")
+        ctrl.has_camera = False
+        ctrl.ar_camera_mode = False
+        ctrl.show_pip_camera = False
+        return blank_frame
+    raw_frame = cv2.flip(raw_frame, 1)
+    if raw_frame.shape[1] != 1280 or raw_frame.shape[0] != 720:
+        raw_frame = cv2.resize(raw_frame, (1280, 720), interpolation=cv2.INTER_LINEAR)
+    return raw_frame
+
+
+def _get_background(ctrl, raw_frame):
+    h, w = raw_frame.shape[:2]
+    if ctrl.ar_camera_mode and ctrl.has_camera:
+        return ctrl.room.decorate_ar_camera_frame(raw_frame)
+    if ctrl.top_down_mode:
+        return ctrl.room.get_blueprint_canvas(w, h)
+    return ctrl.room.get_studio_canvas(w, h)
+
+
+def _track_hands(ctrl, tracker, raw_frame):
+    if not ctrl.has_camera or tracker is None:
+        ctrl.clahe_applied = False
+        return raw_frame, None, None
+
+    proc_frame, ctrl.clahe_applied, _ = enhance_low_light_clahe(
+        raw_frame, force=(ctrl.clahe_mode == "ON"), disable=(ctrl.clahe_mode == "OFF")
+    )
+    tracker.process(proc_frame)
+    right_hand, left_hand = tracker.get_separated_hands(raw_frame.shape[:2])
+    return proc_frame, right_hand, left_hand
+
+
 def main():
     """Uygulamanın ana döngüsünü çalıştırır."""
     _print_startup_banner()
@@ -103,21 +141,7 @@ def main():
     fps = 60.0
 
     while True:
-        # 1. Kamera görüntüsünü oku veya kamerasız boş tuval kullan
-        if ctrl.has_camera and cap is not None:
-            ret, raw_frame = cap.read()
-            if not ret:
-                print("[WARN] Kameradan görüntü alınamadı, fare moduna geçiliyor.")
-                ctrl.has_camera = False
-                ctrl.ar_camera_mode = False
-                ctrl.show_pip_camera = False
-                raw_frame = blank_frame
-            else:
-                raw_frame = cv2.flip(raw_frame, 1)
-                if raw_frame.shape[1] != 1280 or raw_frame.shape[0] != 720:
-                    raw_frame = cv2.resize(raw_frame, (1280, 720), interpolation=cv2.INTER_LINEAR)
-        else:
-            raw_frame = blank_frame
+        raw_frame = _read_camera_frame(ctrl, cap, blank_frame)
         h, w = raw_frame.shape[:2]
 
         curr_time = time.time()
@@ -126,28 +150,10 @@ def main():
         if dt > 0:
             fps = 0.9 * fps + 0.1 * (1.0 / dt)
 
-        # 2. Aktif moda göre arka plan tuvalini seç (Canlı AR / 2B Plan / 3B Stüdyo)
-        if ctrl.ar_camera_mode and ctrl.has_camera:
-            base_bg = ctrl.room.decorate_ar_camera_frame(raw_frame)
-        elif ctrl.top_down_mode:
-            base_bg = ctrl.room.get_blueprint_canvas(w, h)
-        else:
-            base_bg = ctrl.room.get_studio_canvas(w, h)
+        base_bg = _get_background(ctrl, raw_frame)
         display_frame = base_bg.copy()
+        proc_frame, right_hand, left_hand = _track_hands(ctrl, tracker, raw_frame)
 
-        # 3. Düşük ışıkta CLAHE uygula ve sağ/sol eli ayrıştır
-        if ctrl.has_camera and tracker is not None:
-            proc_frame, ctrl.clahe_applied, _ = enhance_low_light_clahe(
-                raw_frame, force=(ctrl.clahe_mode == "ON"), disable=(ctrl.clahe_mode == "OFF")
-            )
-            tracker.process(proc_frame)
-            right_hand, left_hand = tracker.get_separated_hands((h, w))
-        else:
-            proc_frame = raw_frame
-            ctrl.clahe_applied = False
-            right_hand, left_hand = None, None
-
-        # 4. Etkileşimi işle, sahneyi çiz ve klavye girdilerini denetle
         ctrl.process_left_hand(left_hand, tracker, frame_h=h)
         ctrl.process_pointer(right_hand, left_hand, tracker, mouse_state, base_bg, w, h, curr_time)
         ctrl.render(display_frame, raw_frame, proc_frame, tracker, (right_hand, left_hand), fps)
