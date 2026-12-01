@@ -20,7 +20,7 @@ Bu proje, iç mimarların ve tasarımcıların boş mekanlarda herhangi bir fizi
 3. **One-Euro Filter (1€ Filter) Hava Faresi & Tam Türkçe Arayüz:**
    * **Hıza Duyarlı Adaptif İmleç:** El sabitken titremeyi tamamen sıfırlar, el hızlı hareket ederken gecikmesiz (zero-lag) takip eder.
    * **TrueType Türkçe Font Motoru:** Tüm arayüzde önbellekli, yüksek çözünürlüklü Türkçe karakter desteği (`Ç, Ğ, İ, Ö, Ş, Ü, °, m²`).
-   * **Sayfalı Mobilya Çekmecesi:** Yapısal duvar/zemin bloklarından arındırılmış 120 gerçek mobilya, 6 kategori ve `<< Önceki` / `Sonraki >>` hızlı sayfalama butonları.
+   * **Sayfalı Mobilya Çekmecesi:** Yapısal duvar/zemin bloklarından arındırılmış 122 gerçek mobilya, 6 kategori ve `<< Önceki` / `Sonraki >>` hızlı sayfalama butonları.
 
 ---
 
@@ -47,7 +47,7 @@ InteriorAR/
 │   ├── furniture_render.py # Tekil mobilya çizimi ve taban izdüşümü
 │   ├── scene_render.py    # Sahne katmanları ve yüzey derinlik sıralaması
 │   ├── alignment.py       # Mobilya, duvar ve oda merkezi hizalaması
-│   ├── catalog.py         # 120 mobilya için Türkçe isimlendirme ve kategori motoru
+│   ├── catalog.py         # 122 mobilya için Türkçe isimlendirme ve kategori motoru
 │   ├── drawer.py          # Katalog filtresi, kaydırma ve seçim durumu
 │   ├── drawer_render.py   # Mobilya çekmecesi ve kart çizimi
 │   ├── templates.py       # Hazır oda şablonları, Undo/Redo yığını ve çoklu JSON kayıt sistemi
