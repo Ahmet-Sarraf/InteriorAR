@@ -148,7 +148,7 @@ def main():
             right_hand, left_hand = None, None
 
         # 4. Etkileşimi işle, sahneyi çiz ve klavye girdilerini denetle
-        ctrl.process_left_hand(left_hand, tracker)
+        ctrl.process_left_hand(left_hand, tracker, frame_h=h)
         ctrl.process_pointer(right_hand, left_hand, tracker, mouse_state, base_bg, w, h, curr_time)
         ctrl.render(display_frame, raw_frame, proc_frame, tracker, (right_hand, left_hand), fps)
 
