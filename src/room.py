@@ -1,10 +1,8 @@
 """
-Virtual Room Module
-Renders an authentic, photorealistic 3D Architectural Cutaway Room Box (Diorama)
-with true 3D perspective projection matching the furniture camera matrix.
-Includes 3D walls with visible wall thickness, 3D floor pedestal/slab, recessed 3D window
-with sunlight spill, 3D baseboards (süpürgelik), corner ambient occlusion, 2D CAD blueprints,
-bijective 3D <-> 2D coordinate mapping, 3D floor polygon clamping, and Live AR floor calibration.
+Sanal Oda ve Mimari Mekan Modülü
+Mobilya kamera matrisiyle birebir örtüşen 3B perspektif projeksiyonlu mimari kesit odayı (diorama),
+duvar kalınlıklarını, 3B zemin kaidesini, gün ışığı yansımalı gömme pencereyi, süpürgelikleri,
+2B CAD kat planını, çift yönlü 3B <-> 2B koordinat dönüşümünü ve Canlı AR kalibrasyonunu yönetir.
 """
 
 import math
@@ -14,7 +12,7 @@ from src.text_renderer import put_text
 
 
 class VirtualRoom:
-    """Manages virtual architectural room dimensions, 3D room diorama rendering, and CAD floor plans."""
+    """Sanal mimari oda boyutlarını, 3B izometrik stüdyoyu, 2B CAD kat planını ve AR zeminini yönetir."""
 
     FLOOR_MATERIALS = [
         {
@@ -119,9 +117,12 @@ class VirtualRoom:
         self._cached_studio = None
         self._cached_blueprint = None
 
-        # Live AR Camera floor calibration parameters
+        # Canlı AR kamera zemin kalibrasyonu ve isteğe bağlı 4-noktalı homografi parametreleri
         self.ar_pitch = 16.0
         self.ar_cy_offset = 0.0
+        self.ar_homography_pts = None
+        self._ar_H = None
+        self._ar_H_inv = None
 
     @property
     def camera_yaw(self):
@@ -160,9 +161,41 @@ class VirtualRoom:
         return self.current_size
 
     def adjust_ar_calibration(self, d_pitch=0.0, d_cy=0.0):
-        """Adjusts Live AR floor grid tilt (pitch) and vertical screen height."""
+        """Canlı AR zemin ızgarasının eğim (pitch) ve dikey ekran yüksekliği ofsetini ayarlar."""
         self.ar_pitch = max(8.0, min(38.0, self.ar_pitch + d_pitch))
         self.ar_cy_offset = max(-140.0, min(140.0, self.ar_cy_offset + d_cy))
+
+    def set_ar_homography_quad(self, pts_4):
+        """
+        Canlı AR kamera görüntüsünde seçilen 4 zemin köşesinden cv2.getPerspectiveTransform
+        ile çift yönlü (uv <-> ekran) 2B perspektif homografi matrisini hesaplar.
+        """
+        pts = np.asarray(pts_4, dtype=np.float32).reshape(4, 2)
+        s = pts.sum(axis=1)
+        diff = np.diff(pts, axis=1).reshape(4)
+        ordered = np.array([
+            pts[int(np.argmin(s))],
+            pts[int(np.argmin(diff))],
+            pts[int(np.argmax(s))],
+            pts[int(np.argmax(diff))],
+        ], dtype=np.float32)
+        src_uv = np.array([
+            [-0.5, -0.5],
+            [0.5, -0.5],
+            [0.5, 0.5],
+            [-0.5, 0.5],
+        ], dtype=np.float32)
+        H = cv2.getPerspectiveTransform(src_uv, ordered)
+        H_inv = cv2.getPerspectiveTransform(ordered, src_uv)
+        self.ar_homography_pts = ordered
+        self._ar_H = H
+        self._ar_H_inv = H_inv
+
+    def clear_ar_homography(self):
+        """4-noktalı AR homografisini sıfırlayarak standart eğim/yükseklik projeksiyonuna döner."""
+        self.ar_homography_pts = None
+        self._ar_H = None
+        self._ar_H_inv = None
 
     def invalidate_cache(self):
         self._cached_studio = None
@@ -174,6 +207,9 @@ class VirtualRoom:
             "wall_id": self.current_wall["id"],
             "size_id": self.current_size["id"],
             "view_angle_idx": int(self.view_angle_idx),
+            "ar_pitch": float(self.ar_pitch),
+            "ar_cy_offset": float(self.ar_cy_offset),
+            "ar_homography_pts": self.ar_homography_pts.tolist() if self.ar_homography_pts is not None else None,
         }
 
     def from_dict(self, data):
@@ -195,8 +231,17 @@ class VirtualRoom:
             if s["id"] == size_id:
                 self.size_idx = i
                 break
-        if "view_angle_idx" in data:
-            self.view_angle_idx = int(data["view_angle_idx"]) % len(self.CAMERA_ANGLES)
+        self.view_angle_idx = int(data.get("view_angle_idx", 0)) % len(self.CAMERA_ANGLES)
+        if "ar_pitch" in data:
+            self.ar_pitch = float(data["ar_pitch"])
+        if "ar_cy_offset" in data:
+            self.ar_cy_offset = float(data["ar_cy_offset"])
+        if "ar_homography_pts" in data:
+            pts = data["ar_homography_pts"]
+            if pts is not None:
+                self.set_ar_homography_quad(pts)
+            else:
+                self.clear_ar_homography()
         self.invalidate_cache()
 
     def get_studio_canvas(self, w=1280, h=720):
@@ -210,18 +255,23 @@ class VirtualRoom:
         return self._cached_blueprint
 
     def get_effective_view_params(self, ar_camera_mode=False):
-        """Returns active (pitch_deg, cy_offset) for 3D Studio or Live AR mode."""
+        """3B Stüdyo veya Canlı AR modu için aktif (pitch_deg, cy_offset) çiftini döner."""
         if ar_camera_mode:
             return float(self.ar_pitch), float(self.ar_cy_offset)
         return 16.0, 0.0
 
     # -------------------------------------------------------------------------
-    # BIJECTIVE 3D <-> 2D ROOM COORDINATE SYSTEM (u, v in [-0.5, +0.5])
-    # u = -0.5 (Left open edge)  --> u = +0.5 (Right Door Wall, X = -W/2)
-    # v = -0.5 (Back Window Wall, Z = +D/2) --> v = +0.5 (Front open edge)
+    # ÇİFT YÖNLÜ 3B <-> 2B ODA KOORDİNAT SİSTEMİ (u, v in [-0.5, +0.5])
+    # u = -0.5 (Sol açık kenar)       --> u = +0.5 (Sağ Kapı Duvarı, X = -W/2)
+    # v = -0.5 (Arka Pencere Duvarı)  --> v = +0.5 (Ön açık kenar)
     # -------------------------------------------------------------------------
     def screen_to_room_uv(self, sx, sy, top_down_mode=False, w=1280, h=720, ar_camera_mode=False):
-        """Converts screen pixel (sx, sy) into normalized room coordinates (u, v)."""
+        """Ekran pikselini (sx, sy) normalize oda koordinatlarına (u, v) dönüştürür."""
+        if ar_camera_mode and not top_down_mode and self._ar_H_inv is not None:
+            pt = np.array([[[float(sx), float(sy)]]], dtype=np.float32)
+            uv = cv2.perspectiveTransform(pt, self._ar_H_inv)[0, 0]
+            return float(uv[0]), float(uv[1])
+
         if top_down_mode:
             rx1, ry1, rx2, ry2 = self.get_2d_room_bounds(w, h)
             bw = max(1.0, float(rx2 - rx1))
@@ -257,7 +307,12 @@ class VirtualRoom:
         return float(u), float(v)
 
     def room_uv_to_screen(self, u, v, top_down_mode=False, w=1280, h=720, ar_camera_mode=False):
-        """Projects normalized room coordinates (u, v) to screen pixel (sx, sy)."""
+        """Normalize oda koordinatlarını (u, v) ekran pikseline (sx, sy) izdüşürür."""
+        if ar_camera_mode and not top_down_mode and self._ar_H is not None:
+            pt = np.array([[[float(u), float(v)]]], dtype=np.float32)
+            sc = cv2.perspectiveTransform(pt, self._ar_H)[0, 0]
+            return float(sc[0]), float(sc[1])
+
         if top_down_mode:
             rx1, ry1, rx2, ry2 = self.get_2d_room_bounds(w, h)
             bw = float(rx2 - rx1)
@@ -303,9 +358,8 @@ class VirtualRoom:
         to_ar=False,
     ):
         """
-        Converts all furniture positions in `scene_items` when toggling between
-        3D Isometric Studio, Live AR Camera, and 2D Floor Plan using each item's
-        floor contact point, so every item stays at its exact physical room spot without drift.
+        3B İzometrik Stüdyo, Canlı AR Kamera ve 2B Kat Planı arasında geçiş yapılırken
+        tüm mobilyaların konumlarını zemin temas noktaları üzerinden kayıpsız dönüştürür.
         """
         if from_top_down == to_top_down and from_ar == to_ar:
             return
@@ -320,8 +374,9 @@ class VirtualRoom:
             u, v = self.screen_to_room_uv(
                 gx_in, gy_in, top_down_mode=from_top_down, w=w, h=h, ar_camera_mode=from_ar
             )
-            u = max(-0.46, min(0.46, u))
-            v = max(-0.46, min(0.46, v))
+            lim = 0.49 if getattr(it, "is_wall_item", False) else 0.46
+            u = max(-lim, min(lim, u))
+            v = max(-lim, min(lim, v))
             gx_out, gy_out = self.room_uv_to_screen(
                 u, v, top_down_mode=to_top_down, w=w, h=h, ar_camera_mode=to_ar
             )
@@ -330,8 +385,8 @@ class VirtualRoom:
 
     def create_isometric_studio(self, w=1280, h=720):
         """
-        Renders an authentic, architectural 3D cutaway room box (isometric diorama)
-        supporting all 4 orthogonal orbit camera angles (215°, 305°, 35°, 125°).
+        4 ortogonal kamera açısını da (215°, 305°, 35°, 125°) destekleyen
+        3B mimari kesit oda maketini (izometrik diorama) çizer.
         """
         canvas = np.zeros((h, w, 3), dtype=np.uint8)
 
@@ -637,8 +692,8 @@ class VirtualRoom:
 
     def create_cad_blueprint(self, w=1280, h=720):
         """
-        Renders an authentic 2D top-down architectural CAD blueprint layout
-        with perimeter walls matching the 3D room dimensions, door swing arc, and window markers.
+        3B oda boyutlarıyla örtüşen dış duvarlar, 90 cm kapı açılma yayı ve pencere
+        işaretlerini içeren 2B kuşbakışı mimari CAD kat planını çizer.
         """
         canvas = np.zeros((h, w, 3), dtype=np.uint8)
         canvas[:] = (36, 26, 18)  # Architectural blueprint slate
@@ -706,9 +761,8 @@ class VirtualRoom:
 
     def decorate_ar_camera_frame(self, raw_frame, show_stamp=True):
         """
-        Overlays a perspective-correct 3D spatial AR floor grid and room boundary
-        onto the live webcam feed for Real-Room Augmented Reality placement.
-        Supports interactive tilt/height calibration via `[` and `]`.
+        Canlı web kamerası görüntüsü üzerine perspektif uyumlu 3B AR zemin ızgarasını ve
+        oda sınırlarını bindirir; `[` ve `]` tuşlarıyla eğim/yükseklik kalibrasyonunu destekler.
         """
         canvas = raw_frame.copy()
         h, w = canvas.shape[:2]
@@ -736,47 +790,70 @@ class VirtualRoom:
             sy = -rot[:, 1] * scale + cy
             return np.column_stack([sx, sy]).astype(np.int32)
 
-        pts_floor = prj([
-            [-W/2, 0,  D/2],
-            [ W/2, 0,  D/2],
-            [ W/2, 0, -D/2],
-            [-W/2, 0, -D/2],
-        ])
-        cv2.fillPoly(overlay, [pts_floor], (30, 50, 60), lineType=cv2.LINE_AA)
-        cv2.polylines(overlay, [pts_floor], True, (0, 235, 255), 2, lineType=cv2.LINE_AA)
+        if self._ar_H is not None:
+            def prj_uv(u_val, v_val):
+                sx, sy = self.room_uv_to_screen(u_val, v_val, top_down_mode=False, w=w, h=h, ar_camera_mode=True)
+                return np.array([int(round(sx)), int(round(sy))], dtype=np.int32)
 
-        grid_steps = 9
-        for zi in np.linspace(-D/2, D/2, grid_steps):
-            p1 = prj([[-W/2, 0, zi]])[0]
-            p2 = prj([[ W/2, 0, zi]])[0]
-            cv2.line(overlay, tuple(p1), tuple(p2), (0, 210, 240), 1, lineType=cv2.LINE_AA)
-        for xi in np.linspace(-W/2, W/2, grid_steps):
-            p1 = prj([[xi, 0, -D/2]])[0]
-            p2 = prj([[xi, 0,  D/2]])[0]
-            cv2.line(overlay, tuple(p1), tuple(p2), (0, 210, 240), 1, lineType=cv2.LINE_AA)
+            pts_floor = np.array([
+                prj_uv(-0.5, -0.5),
+                prj_uv(0.5, -0.5),
+                prj_uv(0.5, 0.5),
+                prj_uv(-0.5, 0.5),
+            ], dtype=np.int32)
+            cv2.fillPoly(overlay, [pts_floor], (30, 50, 60), lineType=cv2.LINE_AA)
+            cv2.polylines(overlay, [pts_floor], True, (0, 255, 190), 2, lineType=cv2.LINE_AA)
+            grid_steps = 9
+            for t_val in np.linspace(-0.5, 0.5, grid_steps):
+                cv2.line(overlay, tuple(prj_uv(-0.5, t_val)), tuple(prj_uv(0.5, t_val)), (0, 220, 200), 1, lineType=cv2.LINE_AA)
+                cv2.line(overlay, tuple(prj_uv(t_val, -0.5)), tuple(prj_uv(t_val, 0.5)), (0, 220, 200), 1, lineType=cv2.LINE_AA)
+            p_anchor = prj_uv(0.0, 0.0)
+        else:
+            pts_floor = prj([
+                [-W/2, 0,  D/2],
+                [ W/2, 0,  D/2],
+                [ W/2, 0, -D/2],
+                [-W/2, 0, -D/2],
+            ])
+            cv2.fillPoly(overlay, [pts_floor], (30, 50, 60), lineType=cv2.LINE_AA)
+            cv2.polylines(overlay, [pts_floor], True, (0, 235, 255), 2, lineType=cv2.LINE_AA)
 
-        p_anchor = prj([[0, 0, 0]])[0]
+            grid_steps = 9
+            for zi in np.linspace(-D/2, D/2, grid_steps):
+                p1 = prj([[-W/2, 0, zi]])[0]
+                p2 = prj([[ W/2, 0, zi]])[0]
+                cv2.line(overlay, tuple(p1), tuple(p2), (0, 210, 240), 1, lineType=cv2.LINE_AA)
+            for xi in np.linspace(-W/2, W/2, grid_steps):
+                p1 = prj([[xi, 0, -D/2]])[0]
+                p2 = prj([[xi, 0,  D/2]])[0]
+                cv2.line(overlay, tuple(p1), tuple(p2), (0, 210, 240), 1, lineType=cv2.LINE_AA)
+
+            p_anchor = prj([[0, 0, 0]])[0]
+
         cv2.drawMarker(overlay, tuple(p_anchor), (0, 255, 180), cv2.MARKER_CROSS, 22, 2, cv2.LINE_AA)
         cv2.addWeighted(overlay, 0.28, canvas, 0.72, 0, canvas)
 
         if show_stamp:
-            stamp = f"CANLI AR KAMERA MODU: {size_info['name']}  |  Eğim: {int(self.ar_pitch)}° | Yükseklik: {int(self.ar_cy_offset)}px"
+            if self._ar_H is not None:
+                stamp = f"CANLI AR KAMERA (4-NOKTA HOMOGRAFİ AKTİF): {size_info['name']}"
+            else:
+                stamp = f"CANLI AR KAMERA MODU: {size_info['name']}  |  Eğim: {int(self.ar_pitch)}° | Yükseklik: {int(self.ar_cy_offset)}px"
             put_text(canvas, stamp, (24, h - 18), 0.40, (0, 240, 255), 1)
         return canvas
 
     def get_px_per_meter(self):
-        """Returns calibrated 3D studio pixels per physical meter for the active room size."""
+        """Aktif oda boyutu için fiziksel metre başına kalibre edilmiş 3B piksel sayısını döner."""
         sz = self.current_size
         px_per_m_u = (float(sz["w"]) * float(sz["scale"])) / max(0.5, float(sz["w_m"]))
         px_per_m_v = (float(sz["d"]) * float(sz["scale"])) / max(0.5, float(sz["d_m"]))
         return 0.5 * (px_per_m_u + px_per_m_v)
 
     def get_cm_per_3d_px(self):
-        """Returns physical centimeters per 3D studio pixel for the active room size."""
+        """Aktif oda boyutu için 3B stüdyo pikseli başına fiziksel santimetre değerini döner."""
         return 100.0 / max(1.0, self.get_px_per_meter())
 
     def get_door_uv_zone(self):
-        """Returns normalized (u, v) clearance zone for the -X wall doorway (90 cm swing arc)."""
+        """-X duvarındaki kapının 90 cm açılma alanı için normalize (u, v) bölgesini döner."""
         sz = self.current_size
         w_m = max(1.0, float(sz["w_m"]))
         d = max(1.0, float(sz["d"]))
@@ -792,7 +869,7 @@ class VirtualRoom:
         }
 
     def get_window_uv_zone(self):
-        """Returns normalized (u, v) daylight clearance zone for the +Z panoramic window."""
+        """+Z panoramik penceresinin gün ışığı açıklığı için normalize (u, v) bölgesini döner."""
         sz = self.current_size
         d_m = max(1.0, float(sz["d_m"]))
         h_val = max(1.0, float(sz["h"]))
@@ -808,9 +885,8 @@ class VirtualRoom:
 
     def check_item_architectural_obstruction(self, item, top_down_mode=False, ar_camera_mode=False):
         """
-        Checks if a furniture item physically blocks the room's doorway swing zone
-        or obstructs the panoramic window daylight zone.
-        Returns a Turkish warning string or None.
+        Bir mobilyanın kapı açılma yayını veya panoramik pencere açıklığını kapatıp
+        kapatmadığını denetler; ihlal varsa Türkçe uyarı metni, yoksa None döner.
         """
         if item is None or item.is_floor_item or item.is_ceiling_item or ar_camera_mode:
             return None
@@ -863,7 +939,7 @@ class VirtualRoom:
         return None
 
     def get_nearest_wall_distances_cm(self, u, v, margin_u=0.05, margin_v=0.05):
-        """Returns metric clearances in cm from an item at (u, v) to the 4 room walls."""
+        """(u, v) konumundaki bir eşyanın 4 oda duvarına olan net mesafelerini cm cinsinden döner."""
         sz = self.current_size
         w_cm = float(sz["w_m"]) * 100.0
         d_cm = float(sz["d_m"]) * 100.0
@@ -875,11 +951,23 @@ class VirtualRoom:
         }
 
     def get_back_wall_signs(self):
-        """Returns (bx, bz) signs of the two visible back walls in 3D studio mode."""
+        """3B stüdyo modunda görünür olan iki arka duvarın (bx, bz) işaretlerini döner."""
         ry = math.radians(self.camera_yaw)
         bx = -1.0 if math.sin(ry) < 0.0 else 1.0
         bz = 1.0 if math.cos(ry) < 0.0 else -1.0
         return bx, bz
+
+    def is_wall_item_on_cutaway(self, item, top_down_mode=False, ar_camera_mode=False, w=1280, h=720):
+        """
+        Duvara asılı bir eşyanın, aktif kamera açısında kesilmiş (görünmez) ön duvarlardan
+        birinin üzerinde kalıp kalmadığını döner.
+        """
+        if item is None or not getattr(item, "is_wall_item", False) or top_down_mode or ar_camera_mode:
+            return False
+        off_y = item.get_ground_offset_y(top_down_mode=False, pitch_deg=16.0)
+        u, v = self.screen_to_room_uv(item.pos[0], item.pos[1] + off_y, top_down_mode=False, w=w, h=h)
+        bx, bz = self.get_back_wall_signs()
+        return (bx * u > 0.36) or (bz * v > 0.36)
 
     def screen_to_wall_mount(
         self,
@@ -893,10 +981,9 @@ class VirtualRoom:
         ar_camera_mode=False,
     ):
         """
-        Projects a 2D screen point (sx, sy) onto the closer of the two visible 3D back walls
-        (X-wall or Z-wall) so wall-mounted items (clocks, paintings, wall lamps, mirrors,
-        upper cabinets) slide freely along the wall and up/down in height (`elevation_px`).
-        Returns:
+        2B ekran noktasını (sx, sy) görünür iki arka 3B duvardan (X veya Z duvarı) yakın olanına
+        izdüşürerek duvar eşyalarının duvar boyunca ve dikey yükseklikte kaymasını sağlar.
+        Dönüş:
             (pos_x, pos_y, elevation_px, target_rot_y, wall_label, guide_p1, guide_p2, height_cm)
         """
         size_info = self.current_size
@@ -969,15 +1056,15 @@ class VirtualRoom:
         return float(gx_zw), float(pos_y_zw), float(elev_zw), rot_y, wall_lbl, g1, g2, height_cm
 
     def get_2d_room_bounds(self, w=1280, h=720):
-        """Returns (rx1, ry1, rx2, ry2) of the 2D CAD room perimeter."""
+        """2B CAD oda çevresinin (rx1, ry1, rx2, ry2) ekran sınırlarını döner."""
         size_info = self.current_size
         scale_ratio = size_info["w"] / 5.6
         box_w = int(740 * scale_ratio)
-        box_h = int(510 * (size_info["d"] / 5.4))
+        box_h = int(490 * (size_info["d"] / 5.4))
         rx1 = (w - box_w) // 2
         rx2 = rx1 + box_w
-        ry1 = 152
-        ry2 = ry1 + box_h
+        ry1 = 148
+        ry2 = min(h - 46, ry1 + box_h)
         return rx1, ry1, rx2, ry2
 
     def clamp_position(
@@ -993,9 +1080,8 @@ class VirtualRoom:
         ar_camera_mode=False,
     ):
         """
-        Clamps furniture position to valid room floor boundaries in both
-        2D CAD Plan mode (rectangle) and 3D Isometric Studio / Live AR mode (3D floor diamond),
-        respecting the item's orientation-dependent wall margins.
+        Mobilya konumunu eşyanın yönüne bağlı duvar paylarını gözeterek hem 2B CAD Kat Planı
+        (dikdörtgen) hem de 3B Stüdyo / Canlı AR (perspektif zemin) sınırları içinde tutar.
         """
         if top_down_mode:
             rx1, ry1, rx2, ry2 = self.get_2d_room_bounds(w, h)
