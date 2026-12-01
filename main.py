@@ -25,7 +25,7 @@ def _print_startup_banner():
     print("=" * 78)
     print("Kontroller (Sağ El & Sol El Görev Ayrımı):")
     print("  - SAĞ EL (İşaret/Çimdik): İmleç Hareketi, Mobilya Tutma, Sürükleme ve Bırakma")
-    print("  - SOL EL (Çimdik + Hareket): Yukarı/Aşağı -> BÜYÜT/KÜÇÜLT | Sağa/Sola -> 360° DÖNDÜR")
+    print("  - SOL EL (Basılı Tut + Sürükle): Yukarı/Aşağı -> BÜYÜT/KÜÇÜLT | Sağa/Sola -> 360° DÖNDÜR (Bırakınca Sabitler)")
     print("  - Üst Araç Çubuğu       : Zemin (O), Duvar (U), Boyut (B), Canlı AR (A), 3B/2B Plan, Şablonlar")
     print("  - Klavye Kısayolları    : O/U/B, P/A, [/], 1/2/3/0, Z/Y, S/L/TAB, F/K/M, D/,/., R/+/-/C/H, Q/ESC")
     print("=" * 78)
