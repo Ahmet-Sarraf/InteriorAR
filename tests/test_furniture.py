@@ -98,6 +98,20 @@ class TestFurniture(unittest.TestCase):
         render_scene_items(bp, items, top_down_mode=True, room_yaw=room.camera_yaw, room=room)
         self.assertGreater(int(bp.sum()), 0)
 
+    def test_no_shadows_drawn_outside_mesh_bounds(self):
+        bright = np.full((720, 1280, 3), 240, dtype=np.uint8)
+        chair = FurnitureItem("Berjer", os.path.join(MODELS_DIR, "chairModernCushion.obj"), initial_pos=(640, 440), initial_scale=135.0)
+        chair.render(bright, top_down_mode=False, draw_badges=False)
+        x1, y1, x2, y2 = chair.bounding_box
+        # Pixels below the chair's bottom edge must remain untouched (no cast shadow)
+        self.assertTrue(np.all(bright[y2 + 2:y2 + 16, x1:x2] == 240))
+
+        clock = FurnitureItem("Duvar Saati", os.path.join(MODELS_DIR, "wallClock.obj"), initial_pos=(500, 300), initial_scale=80.0)
+        clock.elevation_px = 90.0
+        render_scene_items(bright, [clock], top_down_mode=False)
+        cx1, cy1, cx2, cy2 = clock.bounding_box
+        self.assertTrue(np.all(bright[cy2 + 2:cy2 + 16, cx1:cx2] == 240))
+
 
 if __name__ == "__main__":
     unittest.main()
