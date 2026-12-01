@@ -1,17 +1,20 @@
 """
-UI Module
-Handles modern AR HUD, 3D studio & 2D blueprint canvas generation, radial dwell-time progress animations,
-interactive color/duplicate palette pop-ups, smart alignment laser guides, and bimanual Left-Hand HUD.
+Kullanıcı Arayüzü (UI / HUD) Modülü
+Üst bilgi çubuğunu, durum bandını, etkileşimli araç çubuğunu, mobilya renk/aksiyon paletini,
+hizalama lazerlerini, kapı/pencere uyarı bölgelerini, sol el kadranını ve PiP kamerayı çizer.
 """
 
 import math
 import cv2
 import numpy as np
+from src.draw_utils import blend_rect
 from src.text_renderer import put_text, get_text_size
 
 
 class UIOverlay:
-    # Color palette & action options (BGR values)
+    """Tüm ekran üstü (HUD) arayüz bileşenlerini çizen yardımcı sınıf."""
+
+    # Renk paleti ve eylem seçenekleri (BGR değerleri)
     PALETTE = [
         {"name": "Kraliyet Mavisi", "bgr": (220, 110, 40),  "rgb_hex": "#286edc"},
         {"name": "Yakut Kırmızısı", "bgr": (45, 45, 215),   "rgb_hex": "#d72d2d"},
@@ -26,19 +29,6 @@ class UIOverlay:
         {"name": "Eşyayı Sil",      "bgr": (40, 40, 220),   "action": "delete"},
         {"name": "Kapat",           "bgr": (80, 80, 100),   "action": "close"},
     ]
-
-    @staticmethod
-    def _blend_rect(frame, x1, y1, x2, y2, bg_bgr, alpha):
-        """Alpha-blends a solid rectangle directly on its clipped ROI without copying the full frame."""
-        fh, fw = frame.shape[:2]
-        rx1, ry1 = max(0, int(x1)), max(0, int(y1))
-        rx2, ry2 = min(fw, int(x2)), min(fh, int(y2))
-        if rx2 <= rx1 or ry2 <= ry1:
-            return
-        roi = frame[ry1:ry2, rx1:rx2]
-        fill = np.empty_like(roi)
-        fill[:] = bg_bgr
-        cv2.addWeighted(fill, alpha, roi, 1.0 - alpha, 0, roi)
 
     @classmethod
     def draw_top_toolbar(
@@ -55,10 +45,9 @@ class UIOverlay:
         show_pip_camera=True,
     ):
         """
-        Draws the interactive top toolbar for switching 3D/2D view, Live AR Camera mode (A),
-        Virtual Room Builder (Zemin, Duvar, Boyut), Room Templates, Undo (Z), Redo (Y), Save (S), Load (L), and Snapshot (F).
-        Automatically compacts spacing if needed so it never overlaps the PiP camera monitor.
-        Returns (buttons_list, hovered_button_dict_or_None).
+        Görünüm, Canlı AR, Oda ayarları, Şablonlar, Geri/İleri Al ve Kayıt araçlarını içeren
+        üst araç çubuğunu PiP kamerayla çakışmayacak şekilde çizer.
+        Dönüş: (buton_listesi, üzerindeki_buton_veya_None).
         """
         _, fw = frame.shape[:2]
         y1, y2 = 98, 130
@@ -96,7 +85,7 @@ class UIOverlay:
             {"id": "export_bom",   "label": "LİSTE (M)",  "active": False,                      "accent": (110, 255, 210)},
         ]
 
-        # Measure and pick layout parameters that guarantee zero overlap with PiP camera
+        # PiP kamera önizlemesiyle çakışmaması için sığan yazı ölçeği ve boşlukları seç
         avail_w = max(320, max_right - start_x)
         font_scale, pad_x, gap = 0.33, 6, 4
         widths = [get_text_size(spec["label"], font_scale, 1)[0][0] for spec in items_spec]
@@ -136,7 +125,7 @@ class UIOverlay:
             else:
                 bg_col = (22, 25, 32)
 
-            cls._blend_rect(frame, x1, by1, x2, by2, bg_col, 0.88)
+            blend_rect(frame, x1, by1, x2, by2, bg_col, 0.88)
 
             btn_info = {
                 "id": spec["id"],
@@ -164,15 +153,14 @@ class UIOverlay:
 
     @staticmethod
     def draw_alignment_guides(frame, guides):
-        """
-        Draws smart magnetic alignment laser lines when a dragged furniture item
-        aligns horizontally, vertically, or against a room wall / room center.
-        """
+        """Taşınan eşya duvarlarla, merkezle veya diğer eşyalarla hizalandığında lazer kılavuz çizgilerini çizer."""
         if not guides:
             return
 
         h, w = frame.shape[:2]
-        overlay = frame.copy()
+        overlay_lines = []
+        fg_items = []
+
         for g in guides:
             g_type = g["type"]
             coord = int(g.get("coord", 0))
@@ -181,36 +169,53 @@ class UIOverlay:
             col = (255, 230, 0) if g.get("is_center") else (255, 100, 255)
 
             if g_type == "vertical":
-                cv2.line(overlay, (coord, 95), (coord, h - 40), col, 1, cv2.LINE_AA)
-                cv2.line(frame, pt_from, pt_to, col, 2, cv2.LINE_AA)
+                overlay_lines.append(((coord, 95), (coord, h - 40), col, 1))
             elif g_type == "horizontal":
-                cv2.line(overlay, (120, coord), (w - 120, coord), col, 1, cv2.LINE_AA)
-                cv2.line(frame, pt_from, pt_to, col, 2, cv2.LINE_AA)
+                overlay_lines.append(((120, coord), (w - 120, coord), col, 1))
             elif g_type == "wall_3d":
-                cv2.line(overlay, pt_from, pt_to, (0, 255, 190), 3, cv2.LINE_AA)
-                cv2.line(frame, pt_from, pt_to, (0, 255, 190), 2, cv2.LINE_AA)
                 col = (0, 255, 190)
+                overlay_lines.append((pt_from, pt_to, col, 3))
             elif g_type == "ruler":
                 col = (80, 225, 255) if g.get("is_wall") else (255, 205, 90)
-                cv2.line(overlay, pt_from, pt_to, col, 2, cv2.LINE_AA)
+                overlay_lines.append((pt_from, pt_to, col, 2))
+
+            fg_items.append((g_type, pt_from, pt_to, col, g.get("label", "HİZALI")))
+
+        if overlay_lines:
+            xs = [p[0] for p1, p2, _, _ in overlay_lines for p in (p1, p2)]
+            ys = [p[1] for p1, p2, _, _ in overlay_lines for p in (p1, p2)]
+            rx1, ry1 = max(0, min(xs) - 4), max(0, min(ys) - 4)
+            rx2, ry2 = min(w, max(xs) + 5), min(h, max(ys) + 5)
+            if rx2 > rx1 and ry2 > ry1:
+                roi = frame[ry1:ry2, rx1:rx2]
+                overlay_roi = roi.copy()
+                for p1, p2, col, thick in overlay_lines:
+                    cv2.line(
+                        overlay_roi,
+                        (p1[0] - rx1, p1[1] - ry1),
+                        (p2[0] - rx1, p2[1] - ry1),
+                        col,
+                        thick,
+                        cv2.LINE_AA,
+                    )
+                cv2.addWeighted(overlay_roi, 0.35, roi, 0.65, 0, roi)
+
+        for g_type, pt_from, pt_to, col, label in fg_items:
+            if g_type in ("vertical", "horizontal", "wall_3d"):
+                cv2.line(frame, pt_from, pt_to, col, 2, cv2.LINE_AA)
+            elif g_type == "ruler":
                 cv2.circle(frame, pt_from, 3, col, -1, lineType=cv2.LINE_AA)
                 cv2.circle(frame, pt_to, 3, col, -1, lineType=cv2.LINE_AA)
 
             mid_x = (pt_from[0] + pt_to[0]) // 2
             mid_y = (pt_from[1] + pt_to[1]) // 2
-            label = g.get("label", "HİZALI")
             (tw, th), _ = get_text_size(label, 0.33, 1)
             cv2.rectangle(frame, (mid_x - tw // 2 - 5, mid_y - th - 3), (mid_x + tw // 2 + 5, mid_y + 5), (18, 20, 28), -1)
             put_text(frame, label, (mid_x - tw // 2, mid_y + 2), 0.33, col, 1)
 
-        cv2.addWeighted(overlay, 0.35, frame, 0.65, 0, frame)
-
     @staticmethod
     def draw_architectural_zones(frame, room, scene_items, top_down_mode=False, ar_camera_mode=False):
-        """
-        Highlights the doorway swing zone or window daylight zone on the floor
-        whenever a furniture item obstructs one of them.
-        """
+        """Bir eşya kapı açılma alanını veya pencere önünü kapattığında zeminde uyarı bölgesini vurgular."""
         if room is None or ar_camera_mode:
             return
         warnings = {getattr(it, "obstruction_warning", None) for it in scene_items}
@@ -220,13 +225,13 @@ class UIOverlay:
             return
 
         h, w = frame.shape[:2]
-        overlay = frame.copy()
         zones = []
         if block_door:
             zones.append((room.get_door_uv_zone(), "KAPI AÇILMA ALANI"))
         if block_win:
             zones.append((room.get_window_uv_zone(), "PENCERE ÖNÜ"))
 
+        zone_polys = []
         for z, label in zones:
             corners = [
                 room.room_uv_to_screen(z["u_min"], z["v_min"], top_down_mode=top_down_mode, w=w, h=h),
@@ -234,23 +239,35 @@ class UIOverlay:
                 room.room_uv_to_screen(z["u_max"], z["v_max"], top_down_mode=top_down_mode, w=w, h=h),
                 room.room_uv_to_screen(z["u_min"], z["v_max"], top_down_mode=top_down_mode, w=w, h=h),
             ]
-            pts = np.array(corners, dtype=np.int32)
-            cv2.fillPoly(overlay, [pts], (20, 65, 220), lineType=cv2.LINE_AA)
+            zone_polys.append((np.array(corners, dtype=np.int32), label))
+
+        all_pts = np.vstack([pts for pts, _ in zone_polys])
+        rx1 = max(0, int(np.min(all_pts[:, 0])) - 4)
+        ry1 = max(0, int(np.min(all_pts[:, 1])) - 4)
+        rx2 = min(w, int(np.max(all_pts[:, 0])) + 5)
+        ry2 = min(h, int(np.max(all_pts[:, 1])) + 5)
+        if rx2 > rx1 and ry2 > ry1:
+            roi = frame[ry1:ry2, rx1:rx2]
+            overlay_roi = roi.copy()
+            offset = np.array([[rx1, ry1]], dtype=np.int32)
+            for pts, _ in zone_polys:
+                cv2.fillPoly(overlay_roi, [pts - offset], (20, 65, 220), lineType=cv2.LINE_AA)
+            cv2.addWeighted(overlay_roi, 0.28, roi, 0.72, 0, roi)
+
+        for pts, label in zone_polys:
             cv2.polylines(frame, [pts], True, (40, 165, 255), 2, lineType=cv2.LINE_AA)
             cx = int(np.mean(pts[:, 0]))
             cy = int(np.mean(pts[:, 1]))
             (tw, _), _ = get_text_size(label, 0.32, 1)
             put_text(frame, label, (cx - tw // 2, cy + 4), 0.32, (255, 230, 190), 1)
 
-        cv2.addWeighted(overlay, 0.28, frame, 0.72, 0, frame)
-
     @classmethod
     def draw_hud(cls, frame, fps, mode_text, instructions=None):
-        """Draws top status bar with glassmorphism aesthetic."""
+        """Yarı saydam cam görünümlü üst durum çubuğunu ve FPS sayacını çizer."""
         h, w = frame.shape[:2]
 
         bar_height = 46
-        cls._blend_rect(frame, 0, 0, w, bar_height, (18, 20, 25), 0.82)
+        blend_rect(frame, 0, 0, w, bar_height, (18, 20, 25), 0.82)
 
         cv2.line(frame, (0, bar_height), (w, bar_height), (0, 215, 255), 2)
 
@@ -262,10 +279,7 @@ class UIOverlay:
 
     @classmethod
     def draw_status_banner(cls, frame, message, status_type="INFO"):
-        """
-        Draws feedback banner docked at the TOP of the screen (under HUD)
-        so it is clearly visible in fullscreen and never collides with the drawer.
-        """
+        """Üst HUD çubuğunun hemen altına geri bildirim mesaj bandını çizer."""
         h, w = frame.shape[:2]
         banner_h = 36
         by = 54
@@ -285,14 +299,14 @@ class UIOverlay:
             bg_col = (20, 22, 28)
             border_col = (75, 80, 95)
 
-        cls._blend_rect(frame, bx1, by, bx2, by + banner_h, bg_col, 0.88)
+        blend_rect(frame, bx1, by, bx2, by + banner_h, bg_col, 0.88)
         cv2.rectangle(frame, (bx1, by), (bx2, by + banner_h), border_col, 1, cv2.LINE_AA)
 
         put_text(frame, message, (bx1 + 14, by + 24), 0.45, (240, 240, 245), 1)
 
     @staticmethod
-    def draw_pip_camera(frame, camera_feed, pos=(20, 60), size=(180, 115)):
-        """Draws small Picture-In-Picture camera monitor with cyan HUD border."""
+    def draw_pip_camera(frame, camera_feed, pos=(20, 60), size=(180, 115), clahe_active=False):
+        """Sağ üst köşeye küçük resim-içinde-resim (PiP) canlı kamera önizlemesini çizer."""
         if camera_feed is None:
             return
         x, y = pos
@@ -303,15 +317,13 @@ class UIOverlay:
 
         pip_small = cv2.resize(camera_feed, (pw, ph))
         frame[y:y+ph, x:x+pw] = pip_small
-        cv2.rectangle(frame, (x, y), (x + pw, y + ph), (0, 215, 255), 1, cv2.LINE_AA)
-        put_text(frame, "CANLI KAMERA (V: Gizle)", (x + 8, y + 16), 0.34, (0, 215, 255), 1)
+        cv2.rectangle(frame, (x, y), (x + pw, y + ph), (0, 255, 180) if clahe_active else (0, 215, 255), 1, cv2.LINE_AA)
+        lbl = "KAMERA + CLAHE (E)" if clahe_active else "CANLI KAMERA (V: Gizle)"
+        put_text(frame, lbl, (x + 8, y + 16), 0.33, (0, 255, 180) if clahe_active else (0, 215, 255), 1)
 
     @classmethod
     def draw_palette_menu(cls, frame, item_pos, is_locked=False, is_wall_item=False):
-        """
-        Renders a floating horizontal swatch palette right above the selected furniture item.
-        Returns list of bounding buttons: [{'name', 'bgr', 'bbox': (x1, y1, x2, y2), 'action'}]
-        """
+        """Seçili mobilya için renk, döndürme, kopyalama, kilitleme ve silme menüsünü çizer."""
         h, w = frame.shape[:2]
         ix, iy = int(item_pos[0]), int(item_pos[1])
 
@@ -320,10 +332,14 @@ class UIOverlay:
         total_w = len(cls.PALETTE) * (btn_size + gap) - gap
 
         start_x = max(20, min(w - total_w - 20, ix - total_w // 2))
-        start_y = max(100, iy - 160)
+        # Paleti üst araç çubuğunun (y <= 130) altında tut; eşya yukarıdaysa altına aç
+        if iy >= 326:
+            start_y = iy - 160
+        else:
+            start_y = min(h - btn_size - 24, max(166, iy + 76))
 
         pad = 12
-        cls._blend_rect(
+        blend_rect(
             frame,
             start_x - pad,
             start_y - pad - 20,
@@ -386,10 +402,7 @@ class UIOverlay:
 
     @classmethod
     def draw_left_hand_controller(cls, frame, left_pt, is_active, item_pos=None, scale_val=135.0, rot_y=215.0, item_name="", active_axis=None):
-        """
-        Draws the dedicated Left-Hand Scale (Up/Down) & 360° Rotation (Left/Right) Controller HUD.
-        Completely independent of the Right-Hand cursor so bimanual control is clear and ergonomic.
-        """
+        """Sol el ile bağımsız dikey ölçekleme ve yatay 360° döndürme kontrol kadranını çizer."""
         if left_pt is None:
             return
 
@@ -399,10 +412,15 @@ class UIOverlay:
         if not is_active:
             if item_pos is not None:
                 ix, iy = int(item_pos[0]), int(item_pos[1])
-                overlay_idle = frame.copy()
-                cv2.line(overlay_idle, (lx, ly), (ix, iy), (200, 120, 255), 1, lineType=cv2.LINE_AA)
-                cv2.circle(overlay_idle, (ix, iy), 22, (200, 120, 255), 2, lineType=cv2.LINE_AA)
-                cv2.addWeighted(overlay_idle, 0.45, frame, 0.55, 0, frame)
+                pad = 26
+                rx1, ry1 = max(0, min(lx, ix) - pad), max(0, min(ly, iy) - pad)
+                rx2, ry2 = min(w, max(lx, ix) + pad), min(h, max(ly, iy) + pad)
+                if rx2 > rx1 and ry2 > ry1:
+                    roi = frame[ry1:ry2, rx1:rx2]
+                    overlay_idle = roi.copy()
+                    cv2.line(overlay_idle, (lx - rx1, ly - ry1), (ix - rx1, iy - ry1), (200, 120, 255), 1, lineType=cv2.LINE_AA)
+                    cv2.circle(overlay_idle, (ix - rx1, iy - ry1), 22, (200, 120, 255), 2, lineType=cv2.LINE_AA)
+                    cv2.addWeighted(overlay_idle, 0.45, roi, 0.55, 0, roi)
 
             cv2.circle(frame, (lx, ly), 16, (210, 130, 255), 2, lineType=cv2.LINE_AA)
             cv2.circle(frame, (lx, ly), 5, (0, 255, 180), -1, lineType=cv2.LINE_AA)
@@ -414,34 +432,43 @@ class UIOverlay:
             put_text(frame, lbl, (bx, by), 0.35, (225, 180, 255), 1)
             return
 
-        overlay = frame.copy()
         compass_r = 42
-
+        pad = compass_r + 6
         if item_pos is not None:
             ix, iy = int(item_pos[0]), int(item_pos[1])
-            cv2.line(overlay, (lx, ly), (ix, iy), (210, 120, 255), 2, lineType=cv2.LINE_AA)
-            cv2.circle(overlay, (ix, iy), 26, (0, 255, 180), 2, lineType=cv2.LINE_AA)
+            rx1, ry1 = max(0, min(lx, ix) - pad), max(0, min(ly, iy) - pad)
+            rx2, ry2 = min(w, max(lx, ix) + pad), min(h, max(ly, iy) + pad)
+        else:
+            ix, iy = None, None
+            rx1, ry1 = max(0, lx - pad), max(0, ly - pad)
+            rx2, ry2 = min(w, lx + pad), min(h, ly + pad)
 
-        cv2.circle(overlay, (lx, ly), compass_r, (28, 22, 38), -1, lineType=cv2.LINE_AA)
-        cv2.addWeighted(overlay, 0.55, frame, 0.45, 0, frame)
+        if rx2 > rx1 and ry2 > ry1:
+            roi = frame[ry1:ry2, rx1:rx2]
+            overlay = roi.copy()
+            if ix is not None and iy is not None:
+                cv2.line(overlay, (lx - rx1, ly - ry1), (ix - rx1, iy - ry1), (210, 120, 255), 2, lineType=cv2.LINE_AA)
+                cv2.circle(overlay, (ix - rx1, iy - ry1), 26, (0, 255, 180), 2, lineType=cv2.LINE_AA)
+            cv2.circle(overlay, (lx - rx1, ly - ry1), compass_r, (28, 22, 38), -1, lineType=cv2.LINE_AA)
+            cv2.addWeighted(overlay, 0.55, roi, 0.45, 0, roi)
 
-        # Outer compass ring & active rotation arc
+        # Dış pusula halkası ve aktif açı yayı
         cv2.circle(frame, (lx, ly), compass_r, (210, 130, 255), 2, lineType=cv2.LINE_AA)
         deg = int(rot_y) % 360
         cv2.ellipse(frame, (lx, ly), (compass_r, compass_r), 0, -90, -90 + deg, (0, 255, 170), 3, lineType=cv2.LINE_AA)
 
-        # Concentric scale ring
+        # Eş merkezli ölçek halkası
         depth_r = int(max(12, min(compass_r - 6, (scale_val / 350.0) * (compass_r - 4))))
         cv2.circle(frame, (lx, ly), depth_r, (0, 255, 180), 1, lineType=cv2.LINE_AA)
 
-        # Left/Right arrows for 360 Rotation + Up/Down arrows for Scale
+        # 360° döndürme için sağ/sol oklar ve ölçekleme için yukarı/aşağı oklar
         cv2.arrowedLine(frame, (lx - 12, ly), (lx - compass_r + 6, ly), (0, 225, 255), 2, cv2.LINE_AA, tipLength=0.35)
         cv2.arrowedLine(frame, (lx + 12, ly), (lx + compass_r - 6, ly), (0, 225, 255), 2, cv2.LINE_AA, tipLength=0.35)
         cv2.arrowedLine(frame, (lx, ly - 12), (lx, ly - compass_r + 6), (0, 255, 180), 2, cv2.LINE_AA, tipLength=0.35)
         cv2.arrowedLine(frame, (lx, ly + 12), (lx, ly + compass_r - 6), (0, 255, 180), 2, cv2.LINE_AA, tipLength=0.35)
         cv2.circle(frame, (lx, ly), 6, (255, 255, 255), -1, lineType=cv2.LINE_AA)
 
-        # Axis guide labels around dial
+        # Kadran çevresindeki eksen etiketleri
         scale_col = (0, 255, 190) if active_axis == "SCALE" else ((95, 115, 110) if active_axis == "ROTATE" else (0, 255, 180))
         rot_col = (0, 235, 255) if active_axis == "ROTATE" else ((95, 110, 125) if active_axis == "SCALE" else (0, 225, 255))
         put_text(frame, "YUKARI: BÜYÜT (+)", (lx - 52, ly - compass_r - 8), 0.33, scale_col, 1)
@@ -457,29 +484,28 @@ class UIOverlay:
         by1 = max(55, ly - compass_r - bh - 22)
         bx2, by2 = bx1 + bw, by1 + bh
 
-        cls._blend_rect(frame, bx1, by1, bx2, by2, (24, 18, 34), 0.90)
+        blend_rect(frame, bx1, by1, bx2, by2, (24, 18, 34), 0.90)
         cv2.rectangle(frame, (bx1, by1), (bx2, by2), (210, 130, 255), 1, lineType=cv2.LINE_AA)
         put_text(frame, badge_text, (bx1 + 9, by1 + th + 4), 0.38, (245, 230, 255), 1)
 
     @classmethod
-    def draw_ar_calibration_bar(cls, frame, room, cursor_pos=None):
-        """
-        Draws touchless Live AR calibration controls (Pitch +/-, Height Up/Down, Reset)
-        when Live AR camera mode is active. Returns (buttons_list, hovered_btn).
-        """
+    def draw_ar_calibration_bar(cls, frame, room, cursor_pos=None, edge_overlay=False, picking_homography=False):
+        """Canlı AR modunda eğim, yükseklik, Canny+Hough kenar ve 4-nokta homografi çubuğunu çizer."""
         specs = [
-            ("ar_pitch_down", "EĞİM - ([)"),
-            ("ar_pitch_up",   "EĞİM + (])"),
-            ("ar_height_up",  "YÜKSEL (W)"),
-            ("ar_height_dn",  "ALÇAL (N)"),
-            ("ar_reset",      "SIFIRLA"),
+            ("ar_pitch_down",  "EĞİM - ([)", False),
+            ("ar_pitch_up",    "EĞİM + (])", False),
+            ("ar_height_up",   "YÜKSEL (W)", False),
+            ("ar_height_dn",   "ALÇAL (N)",  False),
+            ("ar_edges",       "KENAR (T)",  edge_overlay),
+            ("ar_homography",  "4-NOKTA",    picking_homography or (room is not None and room._ar_H is not None)),
+            ("ar_reset",       "SIFIRLA",    False),
         ]
         bx = 18
         by1, by2 = 138, 166
         buttons = []
         hovered = None
 
-        for act_id, lbl in specs:
+        for act_id, lbl, is_active in specs:
             (tw, _), _ = get_text_size(lbl, 0.32, 1)
             bw = tw + 14
             bx2 = bx + bw
@@ -487,9 +513,9 @@ class UIOverlay:
             if cursor_pos is not None:
                 cx, cy = cursor_pos
                 is_hov = (bx <= cx <= bx2 and by1 <= cy <= by2)
-            bg = (24, 72, 82) if is_hov else (18, 32, 40)
-            bdr = (0, 255, 210) if is_hov else (0, 175, 200)
-            cls._blend_rect(frame, bx, by1, bx2, by2, bg, 0.88)
+            bg = (28, 92, 66) if is_active else ((24, 72, 82) if is_hov else (18, 32, 40))
+            bdr = (0, 255, 180) if is_active else ((0, 255, 210) if is_hov else (0, 175, 200))
+            blend_rect(frame, bx, by1, bx2, by2, bg, 0.88)
             cv2.rectangle(frame, (bx, by1), (bx2, by2), bdr, 2 if is_hov else 1, lineType=cv2.LINE_AA)
             put_text(frame, lbl, (bx + 7, by1 + 19), 0.32, (230, 255, 255), 1)
             info = {"id": act_id, "label": lbl, "bbox": (bx, by1, bx2, by2)}
@@ -502,14 +528,14 @@ class UIOverlay:
 
     @classmethod
     def draw_room_summary_badge(cls, frame, scene_items, room, drawer_open=False):
-        """Draws a compact bottom-right architectural summary pill (item count, m², coverage %)."""
+        """Sağ alt köşeye eşya sayısı, oda alanı (m²) ve doluluk yüzdesi özet rozetini çizer."""
         if drawer_open or room is None:
             return
         h, w = frame.shape[:2]
         sz = room.current_size
         area_m2 = round(float(sz["w_m"]) * float(sz["d_m"]), 1)
         floor_items = [it for it in scene_items if not it.is_floor_item and not it.is_tabletop_item]
-        # Approximate occupied area ratio from room dimensions & item scales
+        # Oda boyutları ve eşya ölçeklerinden yaklaşık zemin doluluk oranını hesapla
         room_px_area = max(1.0, float(sz["w"]) * float(sz["d"]) * float(sz["scale"]) ** 2)
         occ_px_area = 0.0
         for it in floor_items:
@@ -523,6 +549,6 @@ class UIOverlay:
         bw, bh = tw + 18, th + 12
         x2, y2 = w - 18, h - 10
         x1, y1 = x2 - bw, y2 - bh
-        cls._blend_rect(frame, x1, y1, x2, y2, (18, 22, 28), 0.85)
+        blend_rect(frame, x1, y1, x2, y2, (18, 22, 28), 0.85)
         cv2.rectangle(frame, (x1, y1), (x2, y2), (65, 80, 100), 1, lineType=cv2.LINE_AA)
         put_text(frame, text, (x1 + 9, y2 - 6), 0.35, (185, 210, 230), 1)
