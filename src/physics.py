@@ -265,13 +265,62 @@ def compute_smart_alignment(
     return snapped_x, snapped_y, guides
 
 
+def compute_left_hand_anchor_transform(
+    total_dx,
+    total_dy_up,
+    start_scale,
+    start_rot,
+    active_axis=None,
+    deadzone_px=9.0,
+    scale_per_px=1.35,
+    rot_per_px=1.05,
+):
+    """
+    Çimdik başlangıç çapasına (anchor) göre mutlak yer değiştirmeden yeni ölçek ve açıyı hesaplar.
+    Kare hızından ve hareket hızından bağımsızdır; dikey hareketi omuz yay sapmalarına karşı
+    1.25x ağırlıkla önceliklendirir ve seçilen ekseni sürükleme boyunca kilitler.
+    Dönüş: (yeni_ölçek, yeni_açı, aktif_eksen).
+    """
+    dx = float(total_dx)
+    dy = float(total_dy_up)
+    adx, ady = abs(dx), abs(dy)
+    dist = math.hypot(dx, dy)
+
+    if active_axis is None:
+        if dist < float(deadzone_px):
+            return float(start_scale), float(start_rot) % 360.0, None
+        # Dikey kadraj daha dar olduğu ve kol kaldırırken hafif yatay sapma oluştuğu için dikey eksene 1.25x tolerans ver
+        active_axis = "SCALE" if (ady * 1.25 >= adx) else "ROTATE"
+    elif dist < float(deadzone_px) * 1.8:
+        # Merkeze çok yakınken kullanıcı yön fikrini net biçimde değiştirdiyse eksen güncellemesine izin ver
+        if active_axis == "ROTATE" and ady > float(deadzone_px) and ady > adx * 1.8:
+            active_axis = "SCALE"
+        elif active_axis == "SCALE" and adx > float(deadzone_px) and adx > ady * 2.0:
+            active_axis = "ROTATE"
+
+    if active_axis == "SCALE":
+        eff_dy = math.copysign(max(0.0, ady - float(deadzone_px) * 0.8), dy)
+        new_scale = max(45.0, min(350.0, float(start_scale) + eff_dy * float(scale_per_px)))
+        return new_scale, float(start_rot) % 360.0, active_axis
+
+    eff_dx = math.copysign(max(0.0, adx - float(deadzone_px) * 0.8), dx)
+    raw_rot = (float(start_rot) + eff_dx * float(rot_per_px)) % 360.0
+    # Duvar açılarına (35°, 125°, 215°, 305°) yaklaşıldığında yumuşak mıknatıslı hizalama
+    for cardinal in ROOM_WALL_ANGLES:
+        diff = ((raw_rot - cardinal + 180.0) % 360.0) - 180.0
+        if abs(diff) <= 4.5:
+            raw_rot = cardinal
+            break
+    return float(start_scale), raw_rot, active_axis
+
+
 def step_left_hand_transform(dx, dy_up, active_axis, idle_since, now_t):
-    """Sol el hareketlerinde ölçekleme ve döndürmenin birbirine karışmaması için eksen kilidi uygular."""
-    dx_c = max(-20.0, min(20.0, float(dx)))
-    dy_c = max(-20.0, min(20.0, float(dy_up)))
+    """Artımlı sol el hareketleri için eksen kilitli ölçekleme ve döndürme adımı hesaplar."""
+    dx_c = max(-28.0, min(28.0, float(dx)))
+    dy_c = max(-28.0, min(28.0, float(dy_up)))
     adx, ady = abs(dx_c), abs(dy_c)
 
-    if adx < 1.6 and ady < 1.6:
+    if adx < 0.8 and ady < 0.8:
         if idle_since == 0.0:
             idle_since = now_t
         elif now_t - idle_since >= 0.16:
@@ -280,17 +329,17 @@ def step_left_hand_transform(dx, dy_up, active_axis, idle_since, now_t):
 
     idle_since = 0.0
     if active_axis is None:
-        if adx >= 2.2 and adx > ady * 1.65:
-            active_axis = "ROTATE"
-        elif ady >= 2.2 and ady > adx * 1.65:
+        if ady >= 1.4 and ady * 1.25 >= adx:
             active_axis = "SCALE"
-    elif active_axis == "ROTATE" and ady >= 4.5 and ady > adx * 2.2:
+        elif adx >= 1.4 and adx > ady * 1.25:
+            active_axis = "ROTATE"
+    elif active_axis == "ROTATE" and ady >= 4.0 and ady > adx * 2.0:
         active_axis = "SCALE"
     elif active_axis == "SCALE" and adx >= 4.5 and adx > ady * 2.2:
         active_axis = "ROTATE"
 
-    delta_rot = (dx_c * 0.70) if (active_axis == "ROTATE" and adx >= 1.6) else 0.0
-    delta_scale = (dy_c * 0.45) if (active_axis == "SCALE" and ady >= 1.6) else 0.0
+    delta_rot = (dx_c * 1.05) if (active_axis == "ROTATE" and adx >= 0.8) else 0.0
+    delta_scale = (dy_c * 1.35) if (active_axis == "SCALE" and ady >= 0.8) else 0.0
     return delta_scale, delta_rot, active_axis, idle_since
 
 
