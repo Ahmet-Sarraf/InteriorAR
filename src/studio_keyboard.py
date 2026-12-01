@@ -107,7 +107,7 @@ class StudioKeyboard:
         if target_it and target_it in self.scene_items:
             if lower_key in (ord('r'), ord('h'), ord('c'), ord('+'), ord('='), ord('-'), ord('_')) and target_it.is_locked:
                 self.set_status(f"KİLİTLİ: {target_it.name} değiştirilmeden önce kilidini açın.", "WARNING")
-                return True
+                return
             if lower_key == ord('r'):
                 self.push_undo()
                 target_it.update_transform(delta_rot=45)
