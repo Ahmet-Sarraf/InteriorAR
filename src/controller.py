@@ -13,7 +13,7 @@ from src.trash import TrashCan
 from src.left_hand_control import LeftHandControl
 from src.pointer_click import PointerClick
 from src.pointer_input import PointerInput
-from src.pointer_scene import ScenePointer
+from src.pointer_scene import PointerScene
 from src.studio_file_actions import StudioFileActions
 from src.studio_keyboard import StudioKeyboard
 from src.studio_render import StudioRender
@@ -23,7 +23,7 @@ from src.studio_view_actions import StudioViewActions
 class StudioController(
     PointerInput,
     PointerClick,
-    ScenePointer,
+    PointerScene,
     LeftHandControl,
     StudioViewActions,
     StudioSceneActions,
