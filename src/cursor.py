@@ -1,7 +1,7 @@
 """
-Cursor Module
-Handles velocity-adaptive One-Euro Filter (1€ Filter) Air Mouse cursor tracking
-and dynamic visual morphing (Pointer, Grab, Holding, Dwell Loading Circle).
+Hava Faresi İmleci Modülü
+Hıza duyarlı One-Euro (1€) filtresi ile titreşimsiz imleç takibi ve
+duruma göre şekil değiştiren (Varsayılan, Üzerinde, Çimdik, Tutuyor, Bekleme) görsel imleç sunar.
 """
 
 import math
@@ -12,7 +12,8 @@ from src.text_renderer import put_text
 
 
 class _OneEuroAxis:
-    """Single-axis velocity-adaptive 1€ Filter for zero-jitter hover and zero-lag movement."""
+    """Tek eksen için hıza duyarlı 1€ filtresi; sabitken titreşimi, hızlıyken gecikmeyi azaltır."""
+
     def __init__(self, min_cutoff=1.25, beta=0.018, d_cutoff=1.0):
         self.min_cutoff = float(min_cutoff)
         self.beta = float(beta)
@@ -27,6 +28,7 @@ class _OneEuroAxis:
         return 1.0 / (1.0 + tau / max(1e-4, dt))
 
     def filter(self, x, t=None):
+        """Gelen ham koordinatı zamana bağlı adaptif alçak geçiren filtreden geçirir."""
         if t is None:
             t = time.time()
         x = float(x)
@@ -53,25 +55,20 @@ class _OneEuroAxis:
 
 class AirCursor:
     """
-    Air Mouse Cursor with velocity-adaptive One-Euro Filter and dynamic visual states.
-    States:
-        - "DEFAULT": Normal navigation cursor
-        - "HOVER": Hovering over interactive object
-        - "GRAB": Actively pinching / grabbing
-        - "HOLDING": Carrying an object (sticky mode)
-        - "DWELL": Dwell-time timer running (radial loading circle)
+    One-Euro filtreli ve dinamik görsel durumlu Hava Faresi imleci.
+    Durumlar: DEFAULT (Normal), HOVER (Üzerinde), GRAB (Çimdik), HOLDING (Taşıma), DWELL (Bekleme).
     """
-    def __init__(self, smoothing_factor=0.35):
-        self.smooth_factor = smoothing_factor
+
+    def __init__(self, min_cutoff=1.25, beta=0.018):
         self.x = None
         self.y = None
         self.state = "DEFAULT"
         self.dwell_progress = 0.0
-        self._filter_x = _OneEuroAxis(min_cutoff=1.25, beta=0.018)
-        self._filter_y = _OneEuroAxis(min_cutoff=1.25, beta=0.018)
+        self._filter_x = _OneEuroAxis(min_cutoff=min_cutoff, beta=beta)
+        self._filter_y = _OneEuroAxis(min_cutoff=min_cutoff, beta=beta)
 
     def update(self, raw_point):
-        """Applies velocity-adaptive One-Euro Filter to eliminate hand tremors without lag."""
+        """Ham parmak ucu konumuna 1€ filtresi uygulayarak yumuşatılmış piksel konumu döner."""
         if raw_point is None:
             return None
 
@@ -82,12 +79,13 @@ class AirCursor:
         return (int(self.x), int(self.y))
 
     def get_pos(self):
+        """Son filtrelenmiş imleç konumunu (x, y) tam sayı demeti olarak döner."""
         if self.x is None or self.y is None:
             return None
         return (int(self.x), int(self.y))
 
     def draw(self, frame, state="DEFAULT", progress=0.0, holding_item_name=None):
-        """Renders the morphing cursor onto the canvas frame."""
+        """Duruma göre şekil değiştiren imleci ve bekleme ilerleme halkasını çizer."""
         pos = self.get_pos()
         if pos is None:
             return
@@ -96,7 +94,7 @@ class AirCursor:
         self.state = state
         self.dwell_progress = progress
 
-        # 1. DWELL-TIME RADIAL PROGRESS RING (wraps around cursor)
+        # 1. Bekleme süresi dairesel ilerleme halkası
         if progress > 0.0:
             radius = 28
             cv2.circle(frame, (cx, cy), radius, (70, 70, 80), 2, lineType=cv2.LINE_AA)
@@ -106,7 +104,7 @@ class AirCursor:
             fill_r = int(max(0, (1.0 - progress) * 255))
             cv2.ellipse(frame, (cx, cy), (radius, radius), 0, -90, end_angle, (fill_b, fill_g, fill_r), 3, lineType=cv2.LINE_AA)
 
-        # 2. MORPHING CURSOR ICON BASED ON STATE
+        # 2. Aktif duruma göre imleç simgesi
         if state == "HOLDING":
             cv2.circle(frame, (cx, cy), 18, (0, 215, 255), 2, lineType=cv2.LINE_AA)
             cv2.circle(frame, (cx, cy), 8, (0, 255, 120), -1, lineType=cv2.LINE_AA)
@@ -119,7 +117,7 @@ class AirCursor:
                 badge_text = f"TUTULUYOR: {holding_item_name}"
                 put_text(frame, badge_text, (cx + 22, cy - 10), 0.44, (0, 255, 255), 1)
 
-        elif state == "GRAB" or state == "PINCH":
+        elif state in ("GRAB", "PINCH"):
             cv2.circle(frame, (cx, cy), 14, (0, 255, 255), 2, lineType=cv2.LINE_AA)
             cv2.circle(frame, (cx, cy), 6, (0, 255, 255), -1, lineType=cv2.LINE_AA)
 
