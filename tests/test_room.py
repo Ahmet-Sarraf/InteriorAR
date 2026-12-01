@@ -108,6 +108,30 @@ class TestVirtualRoom(unittest.TestCase):
         low_sofa.pos[1] = wy_p - low_sofa.get_ground_offset_y()
         self.assertIsNone(room.check_item_architectural_obstruction(low_sofa))
 
+    def test_wall_item_preserves_flush_uv_and_detects_cutaway_wall(self):
+        room = VirtualRoom()
+        clock = FurnitureItem("Duvar Saati", os.path.join(MODELS_DIR, "wallClock.obj"), initial_scale=72.0)
+        off_3d = clock.get_ground_offset_y(top_down_mode=False)
+        wx, wy, elev, w_rot, _, _, _, _ = room.screen_to_wall_mount(460, 280, ground_offset_y=off_3d, item_scale=clock.scale)
+        clock.pos[0], clock.pos[1] = wx, wy
+        clock.elevation_px = elev
+        clock.rotation_y = w_rot
+        u0, v0 = room.screen_to_room_uv(clock.pos[0], clock.pos[1] + off_3d, top_down_mode=False)
+
+        # Toggle 3D -> 2D -> 3D without losing flush wall coordinate (~0.48)
+        room.convert_scene_positions([clock], from_top_down=False, to_top_down=True)
+        room.convert_scene_positions([clock], from_top_down=True, to_top_down=False)
+        u1, v1 = room.screen_to_room_uv(clock.pos[0], clock.pos[1] + off_3d, top_down_mode=False)
+        self.assertAlmostEqual(u0, u1, places=2)
+        self.assertAlmostEqual(v0, v1, places=2)
+        self.assertFalse(room.is_wall_item_on_cutaway(clock))
+
+        # Rotating room 180 degrees puts that back wall onto the cutaway front side
+        room.cycle_view_angle(2)
+        gx, gy = room.room_uv_to_screen(u0, v0, top_down_mode=False)
+        clock.pos[0], clock.pos[1] = gx, gy - off_3d
+        self.assertTrue(room.is_wall_item_on_cutaway(clock))
+
 
 if __name__ == "__main__":
     unittest.main()
