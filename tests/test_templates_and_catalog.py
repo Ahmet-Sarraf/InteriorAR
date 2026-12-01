@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 import numpy as np
-from src.catalog import AssetCatalog
+from src.catalog import AssetCatalog, determine_category, determine_scale
 from src.room import VirtualRoom
 from src.templates import RoomTemplates, SceneHistory
 
@@ -60,6 +60,26 @@ class TestCatalogAndTemplates(unittest.TestCase):
             self.assertGreater(len(items), 0, key)
             self.assertTrue(bool(title))
 
+    def test_presets_preserve_room_uv_when_rotated_or_resized(self):
+        ref_room = VirtualRoom(size_idx=0, view_angle_idx=0)
+        ref_items, _ = RoomTemplates.load_preset("salon", MODELS_DIR, top_down_mode=False, room=ref_room)
+        ref_uvs = [
+            ref_room.screen_to_room_uv(
+                it.pos[0], it.pos[1] + it.get_ground_offset_y(top_down_mode=False), top_down_mode=False
+            )
+            for it in ref_items
+        ]
+
+        rot_room = VirtualRoom(size_idx=2, view_angle_idx=2)
+        rot_items, _ = RoomTemplates.load_preset("salon", MODELS_DIR, top_down_mode=False, room=rot_room)
+        for it, (u0, v0) in zip(rot_items, ref_uvs):
+            u1, v1 = rot_room.screen_to_room_uv(
+                it.pos[0], it.pos[1] + it.get_ground_offset_y(top_down_mode=False), top_down_mode=False
+            )
+            self.assertAlmostEqual(u0, max(-0.46, min(0.46, u0)), delta=0.02)
+            self.assertAlmostEqual(u1, max(-0.46, min(0.46, u0)), delta=0.02)
+            self.assertAlmostEqual(v1, max(-0.46, min(0.46, v0)), delta=0.02)
+
     def test_history_undo_redo_and_save_load_across_modes(self):
         room = VirtualRoom()
         with tempfile.TemporaryDirectory() as tmp:
@@ -100,6 +120,21 @@ class TestCatalogAndTemplates(unittest.TestCase):
             canvas = np.zeros((720, 1280, 3), dtype=np.uint8)
             snap_name = hist.export_snapshot(canvas, items_3d, top_down_mode=False, room=room, ar_camera_mode=True)
             self.assertTrue(os.path.exists(os.path.join(hist.snapshots_dir, snap_name)))
+
+    def test_catalog_table_lamps_and_nightstand_category_and_scale(self):
+        self.assertEqual(determine_category("lampRoundTable"), "Aydınlatma & Dekor")
+        self.assertEqual(determine_category("lampSquareTable"), "Aydınlatma & Dekor")
+        self.assertEqual(determine_scale("lampRoundTable"), 78.0)
+        self.assertEqual(determine_scale("lampSquareTable"), 78.0)
+        self.assertEqual(determine_category("cabinetBedDrawerTable"), "Yatak & Dolap")
+        self.assertEqual(determine_scale("cabinetBedDrawerTable"), 75.0)
+
+    def test_legacy_room_dict_resets_rotated_view_angle(self):
+        room = VirtualRoom()
+        room.cycle_view_angle(2)
+        self.assertEqual(room.view_angle_idx, 2)
+        room.from_dict({"floor_id": "oak", "wall_id": "ivory", "size_id": "standart"})
+        self.assertEqual(room.view_angle_idx, 0)
 
 
 if __name__ == "__main__":
