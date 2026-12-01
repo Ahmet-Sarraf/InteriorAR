@@ -2,7 +2,7 @@
 
 from src.physics import compute_smart_alignment
 
-class ScenePointer:
+class PointerScene:
     def _update_scene_pointer(self, input_is_mouse, is_pinching, hovered_menu_btn, w, h):
         if self.held_item is not None:
             self._drag_scene_item(input_is_mouse, w, h)
