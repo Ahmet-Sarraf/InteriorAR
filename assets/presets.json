@@ -1,0 +1,170 @@
+{
+  "salon": {
+    "title": "Modern Salon",
+    "items": [
+      {
+        "name": "Dikdörtgen Halı",
+        "obj_file": "rugRectangle.obj",
+        "pos": [640, 485],
+        "scale": 210.0,
+        "rotation_y": 215.0,
+        "custom_color": [175, 215, 235]
+      },
+      {
+        "name": "Tasarım Kanepe",
+        "obj_file": "loungeDesignSofa.obj",
+        "pos": [530, 400],
+        "scale": 155.0,
+        "rotation_y": 215.0,
+        "custom_color": [220, 110, 40]
+      },
+      {
+        "name": "Cam Orta Sehpa",
+        "obj_file": "tableCoffeeGlass.obj",
+        "pos": [640, 485],
+        "scale": 120.0,
+        "rotation_y": 215.0,
+        "custom_color": null
+      },
+      {
+        "name": "Modern Berjer",
+        "obj_file": "chairModernCushion.obj",
+        "pos": [790, 465],
+        "scale": 125.0,
+        "rotation_y": 130.0,
+        "custom_color": [45, 45, 215]
+      },
+      {
+        "name": "Yuvarlak Lambader",
+        "obj_file": "lampRoundFloor.obj",
+        "pos": [380, 395],
+        "scale": 145.0,
+        "rotation_y": 215.0,
+        "custom_color": [175, 215, 235]
+      },
+      {
+        "name": "Büyük Saksı Bitkisi",
+        "obj_file": "pottedPlant.obj",
+        "pos": [890, 410],
+        "scale": 105.0,
+        "rotation_y": 215.0,
+        "custom_color": [50, 160, 45]
+      }
+    ]
+  },
+  "ofis": {
+    "title": "Çalışma Odası",
+    "items": [
+      {
+        "name": "Yuvarlak Halı",
+        "obj_file": "rugRound.obj",
+        "pos": [640, 485],
+        "scale": 195.0,
+        "rotation_y": 215.0,
+        "custom_color": [50, 50, 50]
+      },
+      {
+        "name": "Açık Kitaplık",
+        "obj_file": "bookcaseOpen.obj",
+        "pos": [430, 395],
+        "scale": 145.0,
+        "rotation_y": 215.0,
+        "custom_color": [175, 215, 235]
+      },
+      {
+        "name": "Çalışma Masası",
+        "obj_file": "desk.obj",
+        "pos": [610, 440],
+        "scale": 145.0,
+        "rotation_y": 215.0,
+        "custom_color": null
+      },
+      {
+        "name": "Dizüstü Bilgisayar",
+        "obj_file": "laptop.obj",
+        "pos": [610, 440],
+        "scale": 65.0,
+        "rotation_y": 215.0,
+        "elevation_px": 34.0,
+        "custom_color": null
+      },
+      {
+        "name": "Çalışma Koltuğu",
+        "obj_file": "chairDesk.obj",
+        "pos": [665, 495],
+        "scale": 115.0,
+        "rotation_y": 35.0,
+        "custom_color": [220, 110, 40]
+      },
+      {
+        "name": "Konfor Dinlenme Koltuğu",
+        "obj_file": "loungeChairRelax.obj",
+        "pos": [820, 465],
+        "scale": 125.0,
+        "rotation_y": 140.0,
+        "custom_color": [50, 160, 45]
+      },
+      {
+        "name": "Kare Lambader",
+        "obj_file": "lampSquareFloor.obj",
+        "pos": [885, 395],
+        "scale": 145.0,
+        "rotation_y": 215.0,
+        "custom_color": null
+      }
+    ]
+  },
+  "yatak": {
+    "title": "Yatak Odası",
+    "items": [
+      {
+        "name": "Oval Kenarlı Halı",
+        "obj_file": "rugRounded.obj",
+        "pos": [640, 490],
+        "scale": 220.0,
+        "rotation_y": 215.0,
+        "custom_color": [175, 215, 235]
+      },
+      {
+        "name": "Kapaklı Gardırop",
+        "obj_file": "bookcaseClosedDoors.obj",
+        "pos": [385, 435],
+        "scale": 150.0,
+        "rotation_y": 125.0,
+        "custom_color": null
+      },
+      {
+        "name": "Sol Komodin",
+        "obj_file": "cabinetBedDrawerTable.obj",
+        "pos": [520, 410],
+        "scale": 68.0,
+        "rotation_y": 215.0,
+        "custom_color": null
+      },
+      {
+        "name": "Çift Kişilik Yatak",
+        "obj_file": "bedDouble.obj",
+        "pos": [640, 445],
+        "scale": 165.0,
+        "rotation_y": 215.0,
+        "custom_color": [220, 110, 40]
+      },
+      {
+        "name": "Sağ Komodin",
+        "obj_file": "cabinetBedDrawerTable.obj",
+        "pos": [760, 470],
+        "scale": 68.0,
+        "rotation_y": 215.0,
+        "custom_color": null
+      },
+      {
+        "name": "Büyük Saksı Bitkisi",
+        "obj_file": "pottedPlant.obj",
+        "pos": [885, 415],
+        "scale": 105.0,
+        "rotation_y": 215.0,
+        "custom_color": [50, 160, 45]
+      }
+    ]
+  }
+}
