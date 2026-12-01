@@ -401,8 +401,19 @@ class UIOverlay:
         return buttons
 
     @classmethod
-    def draw_left_hand_controller(cls, frame, left_pt, is_active, item_pos=None, scale_val=135.0, rot_y=215.0, item_name="", active_axis=None):
-        """Sol el ile bağımsız dikey ölçekleme ve yatay 360° döndürme kontrol kadranını çizer."""
+    def draw_left_hand_controller(
+        cls,
+        frame,
+        left_pt,
+        is_active,
+        item_pos=None,
+        scale_val=135.0,
+        rot_y=215.0,
+        item_name="",
+        active_axis=None,
+        anchor_pt=None,
+    ):
+        """Sol el ile çapa tabanlı basılı tut-sürükle ölçekleme ve 360° döndürme kadranını çizer."""
         if left_pt is None:
             return
 
@@ -424,7 +435,7 @@ class UIOverlay:
 
             cv2.circle(frame, (lx, ly), 16, (210, 130, 255), 2, lineType=cv2.LINE_AA)
             cv2.circle(frame, (lx, ly), 5, (0, 255, 180), -1, lineType=cv2.LINE_AA)
-            lbl = f"SOL EL HEDEF: {item_name} (1. Çimdik: Seç & Boyut/Yön Ayarla)"
+            lbl = f"SOL EL HEDEF: {item_name} (Çimdik Basılı Tut + Sürükle: Boyut / Yön)"
             (tw, th), _ = get_text_size(lbl, 0.35, 1)
             bx = max(10, min(w - tw - 16, lx - tw // 2))
             by = max(58, ly - 24)
@@ -452,6 +463,19 @@ class UIOverlay:
             cv2.circle(overlay, (lx - rx1, ly - ry1), compass_r, (28, 22, 38), -1, lineType=cv2.LINE_AA)
             cv2.addWeighted(overlay, 0.55, roi, 0.45, 0, roi)
 
+        # Başlangıç çapası (anchor) ve canlı çekme rayı
+        if anchor_pt is not None:
+            ax, ay = int(anchor_pt[0]), int(anchor_pt[1])
+            if active_axis == "SCALE":
+                cv2.line(frame, (ax, max(60, ay - 95)), (ax, min(h - 30, ay + 95)), (70, 115, 95), 2, lineType=cv2.LINE_AA)
+                cv2.line(frame, (ax, ay), (ax, ly), (0, 255, 180), 4, lineType=cv2.LINE_AA)
+            elif active_axis == "ROTATE":
+                cv2.line(frame, (max(20, ax - 105), ay), (min(w - 20, ax + 105), ay), (95, 110, 75), 2, lineType=cv2.LINE_AA)
+                cv2.line(frame, (ax, ay), (lx, ay), (0, 230, 255), 4, lineType=cv2.LINE_AA)
+            else:
+                cv2.line(frame, (ax, ay), (lx, ly), (190, 140, 255), 2, lineType=cv2.LINE_AA)
+            cv2.circle(frame, (ax, ay), 7, (220, 160, 255), 2, lineType=cv2.LINE_AA)
+
         # Dış pusula halkası ve aktif açı yayı
         cv2.circle(frame, (lx, ly), compass_r, (210, 130, 255), 2, lineType=cv2.LINE_AA)
         deg = int(rot_y) % 360
@@ -477,7 +501,7 @@ class UIOverlay:
 
         pct = int((scale_val / 135.0) * 100)
         axis_tag = " [BOYUT KİLİTLİ]" if active_axis == "SCALE" else (" [YÖN KİLİTLİ]" if active_axis == "ROTATE" else "")
-        badge_text = f"SOL EL [{item_name}]{axis_tag}  ÖLÇEK: %{pct} | YÖN: {deg}°  (2. Çimdik: Sabitle)"
+        badge_text = f"SOL EL [{item_name}]{axis_tag}  ÖLÇEK: %{pct} | YÖN: {deg}°  (Bırakınca Sabitlenir)"
         (tw, th), _ = get_text_size(badge_text, 0.38, 1)
         bw, bh = tw + 18, th + 12
         bx1 = max(10, min(w - bw - 10, lx - bw // 2))
