@@ -22,3 +22,7 @@ __pycache__/
 
 # Temporary scratch files
 scratch/
+
+# Generated snapshots and BOM exports
+snapshots/
+exports/
