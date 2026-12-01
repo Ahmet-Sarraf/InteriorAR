@@ -143,12 +143,14 @@ def _render_cutaway_items(frame, cutaway_wall_items, options):
     base_pitch = float(options["target_pitch"])
     room_yaw = options["room_yaw"]
     for it in sorted(cutaway_wall_items, key=lambda x: float(x.pos[1])):
-        it._compute_frame_transform(frame.shape, top_down_mode=False, target_pitch=base_pitch, room_yaw=room_yaw)
+        transform = it._compute_frame_transform(
+            frame.shape, top_down_mode=False, target_pitch=base_pitch, room_yaw=room_yaw
+        )
         x1, y1, x2, y2 = it.bounding_box
         rx1, ry1 = max(0, x1 - 4), max(0, y1 - 4)
         rx2, ry2 = min(fw, x2 + 4), min(fh, y2 + 4)
         if rx2 > rx1 and ry2 > ry1:
             roi_before = frame[ry1:ry2, rx1:rx2].copy()
-            it.render(frame, show_lock_badge=False, draw_badges=False, **options)
+            it.render(frame, show_lock_badge=False, draw_badges=False, transform=transform, **options)
             roi_after = frame[ry1:ry2, rx1:rx2]
             cv2.addWeighted(roi_after, 0.24, roi_before, 0.76, 0, roi_after)
