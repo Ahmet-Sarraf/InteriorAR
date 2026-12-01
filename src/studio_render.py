@@ -111,7 +111,6 @@ class StudioRender:
             active_preset=self.active_preset,
             can_undo=bool(self.history.undo_stack),
             can_redo=bool(self.history.redo_stack),
-            room=self.room,
             ar_camera_mode=self.ar_camera_mode,
             active_slot=self.history.active_slot,
             show_pip_camera=(self.show_pip_camera and self.has_camera),
