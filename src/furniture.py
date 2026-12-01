@@ -1,8 +1,7 @@
 """
-Furniture Module
-Handles 3D OBJ loading, perspective projection, spatial transformation (translate, scale, rotate),
-color tinting, convex-hull grounding contact shadows, tabletop/wall elevation stacking,
-collision detection, top-down 2D floor plan rendering, and vectorized 3D math.
+3B Mobilya ve Render Modülü
+Wavefront OBJ/MTL yüklemeyi, vektörize 3B projeksiyon ve dönüşümleri, renk boyamayı,
+dışbükey zarf (convex-hull) zemin gölgesini, masaüstü/duvar yükseltmeyi ve çarpışmayı yönetir.
 """
 
 import os
@@ -12,7 +11,7 @@ import numpy as np
 from src.text_renderer import put_text, get_text_size
 
 
-# In-memory cache to avoid re-parsing OBJ files when duplicating or re-spawning models
+# Kopyalama veya yeniden oluşturma sırasında OBJ dosyalarını tekrar ayrıştırmamak için bellek önbelleği
 _MODEL_CACHE = {}
 
 TABLETOP_KEYWORDS = (
@@ -41,12 +40,12 @@ CEILING_MOUNT_KEYWORDS = (
 
 
 class OBJModel:
-    """Lightweight pure-Python/NumPy Wavefront OBJ parser and vectorized 3D mesh container."""
+    """Saf Python/NumPy tabanlı hafif Wavefront OBJ ayrıştırıcı ve vektörize 3B ağ (mesh) sınıfı."""
     def __init__(self, obj_path):
         self.vertices = []
-        self.faces = []      # list of vertex index arrays (0-indexed)
+        self.faces = []      # 0-tabanlı köşe indis dizileri listesi
         self.face_materials = []
-        self.materials = {}  # mat_name: (B, G, R) in 0..255
+        self.materials = {}  # materyal_adı: 0..255 aralığında (B, G, R)
         self.current_mat = None
         self.base_hull_3d = None
 
@@ -102,7 +101,7 @@ class OBJModel:
                     self.materials[curr_mat] = (int(b * 255), int(g * 255), int(r * 255))
 
     def _center_and_normalize(self):
-        """Centers vertices around origin, normalizes max dimension to 1.0, and computes convex hull footprint."""
+        """Köşeleri orijin etrafında ortalar, en büyük boyutu 1.0'a ölçekler ve taban dışbükey zarfını çıkarır."""
         if len(self.vertices) == 0:
             self.dimensions = np.array([1.0, 1.0, 1.0], dtype=np.float32)
             return
@@ -115,10 +114,10 @@ class OBJModel:
         if scale > 0:
             self.vertices /= scale
 
-        # Store normalized 3D bounding dimensions (width X, height Y, depth Z)
+        # Normalize edilmiş 3B sınır boyutları (genişlik X, yükseklik Y, derinlik Z)
         self.dimensions = (max_vals - min_vals) / (scale if scale > 0 else 1.0)
 
-        # Compute true 2D XZ convex hull footprint at the floor plane (y = -dy/2)
+        # Zemin düzleminde (y = -dy/2) gerçek 2B XZ dışbükey zarf (convex hull) taban izini hesapla
         dx, dy, dz = self.dimensions
         y_floor = -float(dy) * 0.5
         xz_pts = (self.vertices[:, [0, 2]] * 1000.0).astype(np.float32)
@@ -135,7 +134,7 @@ class OBJModel:
                 ]).astype(np.float32)
 
     def _precompute_face_attributes(self):
-        """Precomputes face centroids, unit normals, and base colors for vectorized rendering."""
+        """Vektörize çizim için yüzey merkezlerini, birim normalleri ve temel renkleri önceden hesaplar."""
         num_faces = len(self.faces)
         if num_faces == 0 or len(self.vertices) == 0:
             self.face_centroids = np.zeros((0, 3), dtype=np.float32)
@@ -174,7 +173,7 @@ class OBJModel:
 
 
 def get_cached_model(obj_path):
-    """Returns a cached OBJModel instance for fast cloning and spawning."""
+    """Hızlı kopyalama ve sahneye ekleme için önbellekli OBJModel nesnesini döner."""
     abs_path = os.path.abspath(obj_path)
     if abs_path not in _MODEL_CACHE:
         _MODEL_CACHE[abs_path] = OBJModel(abs_path)
@@ -183,26 +182,25 @@ def get_cached_model(obj_path):
 
 class FurnitureItem:
     """
-    Represents an interactive AR furniture item placed in the room.
-    Supports both 3D Isometric Studio projection and Top-Down 2D Floor Plan projection,
-    plus tabletop elevation stacking and collision detection.
+    Odaya yerleştirilen etkileşimli 3B/2B mobilya nesnesi.
+    3B izometrik stüdyo, Canlı AR ve 2B kat planı projeksiyonunu, masaüstü istiflemeyi ve çarpışmayı destekler.
     """
     def __init__(self, name, obj_path, initial_pos=(320, 320), initial_scale=250.0):
         self.name = name
         self.obj_path = obj_path
         self.model = get_cached_model(obj_path)
-        self.pos = np.array(initial_pos, dtype=np.float32)  # (x, y) screen pixels
-        self.scale = float(initial_scale)                   # scale in pixels
-        # 215 deg yaw and 16 deg pitch places the model in a natural front-facing isometric orientation
+        self.pos = np.array(initial_pos, dtype=np.float32)  # (x, y) ekran pikseli
+        self.scale = float(initial_scale)                   # piksel ölçeği
+        # 215° yatay açı (yaw) ve 16° eğim (pitch) modeli doğal izometrik cephede konumlandırır
         self.rotation_y = 215.0
         self.rotation_x = 16.0
-        self.custom_color = None                           # (B, G, R) override for primary material
+        self.custom_color = None                           # ana materyal için (B, G, R) renk geçersiz kılması
         self.is_grabbed = False
         self.is_colliding = False
         self.obstruction_warning = None
         self.is_locked = False
-        self.bounding_box = (0, 0, 0, 0)                   # (x1, y1, x2, y2) visual screen bounds
-        self.footprint_box = (0, 0, 0, 0)                  # (fx1, fy1, fx2, fy2) floor footprint bounds
+        self.bounding_box = (0, 0, 0, 0)                   # (x1, y1, x2, y2) görsel ekran sınırları
+        self.footprint_box = (0, 0, 0, 0)                  # (fx1, fy1, fx2, fy2) zemin taban izi sınırları
 
         base_fname = os.path.splitext(os.path.basename(obj_path))[0].lower()
         self.asset_id = base_fname
@@ -218,7 +216,7 @@ class FurnitureItem:
             and 'upper' not in base_fname
         )
 
-        # Default elevation in pixels for wall/ceiling items; dynamic for tabletop items
+        # Duvar/tavan eşyaları için varsayılan piksel yüksekliği; masaüstü eşyalarda dinamik hesaplanır
         if self.is_ceiling_item:
             self.elevation_px = 140.0
         elif self.is_wall_item:
@@ -228,7 +226,7 @@ class FurnitureItem:
 
     @property
     def render_layer(self):
-        """Returns vertical rendering layer index: 0=Rug/Floor, 1=Furniture, 2=Tabletop/Wall, 3=Ceiling."""
+        """Dikey çizim katmanı indisini döner: 0=Halı, 1=Mobilya, 2=Masaüstü/Duvar, 3=Tavan."""
         if self.is_floor_item:
             return 0
         if self.is_ceiling_item:
@@ -238,21 +236,14 @@ class FurnitureItem:
         return 1
 
     def get_ground_offset_y(self, top_down_mode=False, pitch_deg=16.0):
-        """
-        Returns the vertical screen pixel offset from the 3D centroid `self.pos[1]`
-        down to the furniture's floor contact point (`y = -dy/2`) in 3D isometric view.
-        In 2D top-down view (89 deg), this offset is 0.
-        """
+        """3B merkezden zemin temas noktasına (y = -dy/2) düşey ekran piksel farkını döner."""
         if top_down_mode or self.is_floor_item or not hasattr(self.model, "dimensions"):
             return 0.0
         dy = float(self.model.dimensions[1])
         return 0.5 * dy * self.scale * math.cos(math.radians(float(pitch_deg)))
 
     def get_metric_dimensions_cm(self, room=None):
-        """
-        Returns calibrated physical dimensions (width_cm, depth_cm, height_cm)
-        of this item in centimeters relative to the active VirtualRoom dimensions.
-        """
+        """Aktif oda boyutuna göre kalibre edilmiş fiziksel (genişlik, derinlik, yükseklik) cm ölçüsünü döner."""
         dx, dy, dz = getattr(self.model, "dimensions", (0.7, 0.7, 0.7))
         cm_per_px = room.get_cm_per_3d_px() if room is not None else 0.80
         w_cm = max(10, int(round(float(dx) * float(self.scale) * cm_per_px)))
@@ -261,16 +252,16 @@ class FurnitureItem:
         return w_cm, d_cm, h_cm
 
     def get_surface_height_px(self):
-        """Returns pixel height of this furniture item's top surface for stacking tabletop objects."""
+        """Masaüstü eşyaların yerleştirileceği üst yüzey piksel yüksekliğini döner."""
         if not hasattr(self.model, "dimensions"):
             return 36.0
         dy = float(self.model.dimensions[1])
-        # Low surfaces (beds, coffee tables, sofas) vs high surfaces (desks, dining tables, counters)
+        # Alçak yüzeyler (yatak, sehpa, kanepe) ile yüksek yüzeyler (masa, tezgah) için çarpan ayrımı
         factor = 0.42 if any(k in self.asset_id for k in ("bed", "coffee", "sofa", "lounge", "bench")) else 0.58
         return max(18.0, min(72.0, dy * self.scale * factor))
 
     def to_dict(self):
-        """Serializes furniture item state to a JSON-compatible dictionary."""
+        """Mobilya durumunu JSON uyumlu sözlüğe dönüştürür."""
         return {
             "name": self.name,
             "obj_file": os.path.basename(self.obj_path),
@@ -280,12 +271,13 @@ class FurnitureItem:
             "elevation_px": float(self.elevation_px),
             "is_wall_item": bool(self.is_wall_item),
             "is_locked": bool(self.is_locked),
+            "auto_wall_mounted": bool(getattr(self, "_auto_wall_mounted", False)),
             "custom_color": list(self.custom_color) if self.custom_color is not None else None
         }
 
     @classmethod
     def from_dict(cls, data, models_dir, top_down_mode=False):
-        """Restores a FurnitureItem instance from a dictionary."""
+        """Sözlük verisinden FurnitureItem nesnesini geri yükler."""
         obj_path = os.path.join(models_dir, data["obj_file"])
         item = cls(
             data["name"],
@@ -296,6 +288,7 @@ class FurnitureItem:
         item.rotation_y = float(data.get("rotation_y", 215.0))
         item.rotation_x = 89.0 if top_down_mode else 16.0
         item.is_locked = bool(data.get("is_locked", False))
+        item._auto_wall_mounted = bool(data.get("auto_wall_mounted", False))
         if "is_wall_item" in data:
             item.is_wall_item = bool(data["is_wall_item"])
         if "elevation_px" in data:
@@ -305,18 +298,19 @@ class FurnitureItem:
         return item
 
     def clone(self, offset=(45, 25)):
-        """Creates an independent copy of this furniture item preserving scale, angle, elevation, and color."""
+        """Ölçek, açı, yükseklik ve rengi koruyarak mobilyanın bağımsız kopyasını oluşturur."""
         new_pos = (float(self.pos[0] + offset[0]), float(self.pos[1] + offset[1]))
         copied = FurnitureItem(self.name, self.obj_path, initial_pos=new_pos, initial_scale=self.scale)
         copied.rotation_y = self.rotation_y
         copied.rotation_x = self.rotation_x
         copied.is_wall_item = self.is_wall_item
+        copied._auto_wall_mounted = getattr(self, "_auto_wall_mounted", False)
         copied.elevation_px = self.elevation_px
         copied.custom_color = self.custom_color
         return copied
 
     def contains_point(self, pt):
-        """Checks if a 2D screen coordinate (x, y) falls inside the item's interaction area."""
+        """Verilen 2B ekran noktasının (x, y) eşyanın etkileşim sınırları içinde olup olmadığını döner."""
         if pt is None:
             return False
         x, y = pt
@@ -325,7 +319,7 @@ class FurnitureItem:
         return (x1 - pad <= x <= x2 + pad) and (y1 - pad <= y <= y2 + pad)
 
     def get_footprint_rect(self):
-        """Returns an approximate ground-level footprint rectangle (x1, y1, x2, y2) around pos."""
+        """Eşyanın konumu etrafındaki yaklaşık zemin taban izi dikdörtgenini (x1, y1, x2, y2) döner."""
         if self.footprint_box != (0, 0, 0, 0):
             return self.footprint_box
         dx, _, dz = getattr(self.model, "dimensions", (0.7, 0.7, 0.7))
@@ -337,9 +331,8 @@ class FurnitureItem:
 
     def overlaps_with(self, other, shrink=0.56):
         """
-        Checks if this furniture item's ground footprint physically collides with `other`.
-        Rugs, tabletop items, wall items, ceiling items, and natural furniture pairings
-        (e.g., chair under desk/table, nightstand next to bed) do not trigger false collision warnings.
+        Bu eşyanın taban izinin `other` ile fiziksel olarak çakışıp çakışmadığını denetler.
+        Halılar, farklı katmanlar ve doğal eşleşmeler (masa-sandalye, yatak-komodin, kanepe-puf) hariç tutulur.
         """
         if other is self:
             return False
@@ -349,13 +342,13 @@ class FurnitureItem:
             return False
 
         pair_ids = (self.asset_id, other.asset_id)
-        # Allow chairs/stools to tuck under desks/tables/bars without collision alarm
+        # Sandalye ve taburelerin masa/tezgah altına girmesine izin ver
         if any("chair" in x or "stool" in x for x in pair_ids) and any("desk" in x or "table" in x or "bar" in x for x in pair_ids):
             return False
-        # Allow nightstands/bedside cabinets right next to beds
+        # Komodinlerin yatağın hemen yanında durmasına izin ver
         if any("cabinetbed" in x or "sidetable" in x for x in pair_ids) and any("bed" in x for x in pair_ids):
             return False
-        # Allow ottomans right next to sofas/lounge chairs
+        # Pufların kanepe/koltuk yanında durmasına izin ver
         if any("ottoman" in x for x in pair_ids) and any("sofa" in x or "lounge" in x for x in pair_ids):
             return False
 
@@ -376,7 +369,7 @@ class FurnitureItem:
         self.rotation_y = (self.rotation_y + delta_rot) % 360.0
 
     def _compute_frame_transform(self, frame_shape, top_down_mode=False, target_pitch=16.0, room_yaw=215.0):
-        """Updates pitch smoothing and projects model vertices to 2D screen space."""
+        """Eğim geçişini yumuşatır ve 3B model köşelerini 2B ekran uzayına izdüşürür."""
         h, w = frame_shape[:2]
         base_pitch = float(target_pitch)
         target_rx = 89.0 if top_down_mode else base_pitch
@@ -420,7 +413,7 @@ class FurnitureItem:
         return R, Ry, Rx, cos_x, sin_x, rad_y, eff_elev_y, is_plan_view, screen_pts
 
     def _compute_shadow_and_footprint(self, frame, R, cos_x, eff_elev_y, is_plan_view, draw_shadow=True):
-        """Updates ground footprint_box and renders a dual-layer soft contact shadow in 3D view."""
+        """Zemin taban izi kutusunu günceller ve 3B görünümde çift katmanlı yumuşak temas gölgesi çizer."""
         h, w = frame.shape[:2]
         x1, y1, x2, y2 = self.bounding_box
         if self.is_floor_item or not hasattr(self.model, "dimensions"):
@@ -454,7 +447,7 @@ class FurnitureItem:
         if not draw_shadow or is_plan_view:
             return
 
-        # Dual-layer soft ambient contact shadow (penumbra + core)
+        # Çift katmanlı yumuşak temas gölgesi (yarı gölge + çekirdek gölge)
         sx1 = max(0, int(np.min(sh_x)) - 10)
         sy1 = max(0, int(np.min(sh_y)) - 8)
         sx2 = min(w, int(np.max(sh_x)) + 12)
@@ -462,7 +455,7 @@ class FurnitureItem:
         if sx2 > sx1 and sy2 > sy1:
             roi = frame[sy1:sy2, sx1:sx2]
             local_pts = sh_pts - np.array([[sx1, sy1]], dtype=np.int32)
-            # Subtle penumbra offset away from upper-right key/window light
+            # Sağ üst pencere/ana ışıktan uzağa hafif yarı gölge kaydırması
             penumbra_pts = local_pts + np.array([[3, 2]], dtype=np.int32)
             sh_overlay = roi.copy()
             sh_col = (15, 15, 95) if (self.is_grabbed and self.is_colliding) else (10, 12, 16)
@@ -477,8 +470,8 @@ class FurnitureItem:
                 outline_col = (40, 60, 255) if self.is_colliding else (0, 220, 255)
                 cv2.polylines(roi, [local_pts], True, outline_col, 1, lineType=cv2.LINE_AA)
 
-    def _shade_visible_faces(self, rot_normals_room, rot_normals_cam, visible_indices):
-        """Applies 3-point studio lighting (key + warm window fill + hemisphere AO + specular sheen)."""
+    def _shade_visible_faces(self, rot_normals_room, rot_normals_cam, visible_indices, ambient_gain=1.0, ambient_tint=(1.0, 1.0, 1.0)):
+        """Görünür yüzeylere 3 noktalı stüdyo aydınlatması ve AR ortam ışığı kazancı/tonu uygular."""
         n_room = rot_normals_room[visible_indices]
         n_cam = rot_normals_cam[visible_indices]
 
@@ -498,29 +491,30 @@ class FurnitureItem:
             paint_mask = self.model.face_paintable[visible_indices]
             colors[paint_mask] = self.custom_color
 
-        # Combine directional key + warm window bounce + hemisphere ambient
+        # Yönlü ana ışık, sıcak pencere yansıması ve yarıküre ortam ışığını AR ışık çarpanıyla birleştir
+        tint_arr = np.array([[ambient_tint[0], ambient_tint[1], ambient_tint[2]]], dtype=np.float32)
         light_rgb = (
             hemi_ao[:, np.newaxis]
             + 0.54 * key_diff[:, np.newaxis]
-            + 0.14 * fill_diff[:, np.newaxis] * np.array([[0.90, 0.96, 1.04]], dtype=np.float32)  # subtle warm BGR
-        )
-        shaded = colors * np.clip(light_rgb, 0.32, 1.08)
+            + 0.14 * fill_diff[:, np.newaxis] * np.array([[0.90, 0.96, 1.04]], dtype=np.float32)
+        ) * float(ambient_gain) * tint_arr
+        shaded = colors * np.clip(light_rgb, 0.28, 1.18)
 
-        # Subtle Blinn-Phong specular highlight on metallic/glass faces
+        # Metal ve cam yüzeylerde hafif Blinn-Phong parlama (specular) vurgusu
         if hasattr(self.model, "face_specular"):
             spec_mask = self.model.face_specular[visible_indices]
             if np.any(spec_mask):
-                spec_pow = (np.clip(n_cam[spec_mask] @ half_vec, 0.0, 1.0) ** 14) * 52.0
+                spec_pow = (np.clip(n_cam[spec_mask] @ half_vec, 0.0, 1.0) ** 14) * 52.0 * float(ambient_gain)
                 shaded[spec_mask] += spec_pow[:, np.newaxis]
 
         return np.clip(shaded, 0, 255).astype(np.uint8)
 
     def _draw_overlays_and_badges(self, frame, is_plan_view, rad_y, show_lock_badge=False, room=None):
-        """Renders 3D lock/warning/metric badges or 2D CAD overlay tags."""
+        """3B görünümde kilit/çarpışma/ölçü rozetlerini, 2B görünümde CAD yön okunu ve ölçü etiketini çizer."""
         h, w = frame.shape[:2]
         x1, y1, x2, y2 = self.bounding_box
 
-        # 4.5 Collision, Architectural Obstruction, Lock, or Elevation Badge in 3D view
+        # 3B görünümde kilit, mimari engel, çarpışma veya ölçü rozeti
         if self.is_locked and (show_lock_badge or self.is_grabbed) and not is_plan_view:
             lock_tag = "KİLİTLİ"
             (tw, th), _ = get_text_size(lock_tag, 0.34, 1)
@@ -563,7 +557,7 @@ class FurnitureItem:
                 cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (0, 210, 240), 1, cv2.LINE_AA)
                 put_text(frame, dim_tag, (tx, ty), 0.33, (170, 240, 255), 1)
 
-        # 5. Architectural CAD Overlay in Top-Down 2D Floor Plan Mode
+        # 2B Kuşbakışı Kat Planı modunda mimari CAD kutusu ve yön oku
         if is_plan_view and x2 > x1 and y2 > y1:
             if self.is_grabbed and self.is_colliding:
                 box_col = (40, 60, 255)
@@ -593,11 +587,8 @@ class FurnitureItem:
             cv2.rectangle(frame, (tx - 4, ty - th - 3), (tx + tw + 4, ty + 3), (18, 24, 34), -1)
             put_text(frame, tag, (tx, ty), 0.34, (60, 175, 255) if self.obstruction_warning else (0, 230, 255), 1)
 
-    def render(self, frame, draw_wireframe=False, top_down_mode=False, target_pitch=16.0, room_yaw=215.0, show_lock_badge=False, room=None):
-        """
-        Renders the 3D model onto the frame using vectorized NumPy transformations,
-        back-face culling, dual-layer soft contact shadow, 3-point lighting, and smooth 3D <-> 2D transition.
-        """
+    def render(self, frame, draw_wireframe=False, top_down_mode=False, target_pitch=16.0, room_yaw=215.0, show_lock_badge=False, room=None, ambient_gain=1.0, ambient_tint=(1.0, 1.0, 1.0), draw_shadow=True, draw_badges=True):
+        """Tek bir 3B mobilya modelini arka yüz eleme, gölge ve aydınlatma ile kare üzerine çizer."""
         if len(self.model.vertices) == 0 or len(self.model.faces) == 0:
             return
 
@@ -617,8 +608,11 @@ class FurnitureItem:
         vis_depths = face_depths[visible_indices]
         sorted_vis = visible_indices[np.argsort(vis_depths)]
 
-        self._compute_shadow_and_footprint(frame, R, cos_x, eff_elev_y, is_plan_view, draw_shadow=True)
-        shaded_colors = self._shade_visible_faces(rot_normals_room, rot_normals_cam, sorted_vis)
+        self._compute_shadow_and_footprint(frame, R, cos_x, eff_elev_y, is_plan_view, draw_shadow=draw_shadow)
+        shaded_colors = self._shade_visible_faces(
+            rot_normals_room, rot_normals_cam, sorted_vis,
+            ambient_gain=ambient_gain, ambient_tint=ambient_tint,
+        )
 
         draw_edges = draw_wireframe or self.is_grabbed
         if self.is_grabbed and self.is_colliding:
@@ -636,7 +630,8 @@ class FurnitureItem:
             if draw_edges:
                 cv2.polylines(frame, [pts], isClosed=True, color=wire_color, thickness=1, lineType=cv2.LINE_AA)
 
-        self._draw_overlays_and_badges(frame, is_plan_view, rad_y, show_lock_badge=show_lock_badge, room=room)
+        if draw_badges:
+            self._draw_overlays_and_badges(frame, is_plan_view, rad_y, show_lock_badge=show_lock_badge, room=room)
 
 
 def render_scene_items(
@@ -648,11 +643,13 @@ def render_scene_items(
     hovered_item=None,
     active_item=None,
     room=None,
+    ambient_gain=1.0,
+    ambient_tint=(1.0, 1.0, 1.0),
+    ar_camera_mode=False,
 ):
     """
-    Renders a full scene of FurnitureItems with cross-object 3D per-face depth sorting
-    so adjacent/overlapping furniture occlude accurately without per-object bounding clipping.
-    Falls back to layered per-item rendering in 2D plan view or transition frames.
+    Tüm sahne mobilyalarını nesneler arası 3B yüzey derinlik sıralamasıyla (Z-sort) çizer.
+    2B kat planı veya geçiş karelerinde katmanlı tekil çizime döner.
     """
     if not scene_items:
         return
@@ -666,26 +663,34 @@ def render_scene_items(
                 room_yaw=room_yaw,
                 show_lock_badge=(it == hovered_item or it == active_item),
                 room=room,
+                ambient_gain=ambient_gain,
+                ambient_tint=ambient_tint,
             )
         return
 
-    # 1. Layer 0: Floor rugs first
+    # 1. Katman 0: Önce zemindeki halılar
     for it in sorted((x for x in scene_items if x.render_layer == 0), key=lambda x: float(x.pos[1])):
         it.render(
             frame, top_down_mode=False, target_pitch=target_pitch,
             room_yaw=room_yaw, show_lock_badge=(it == hovered_item or it == active_item), room=room,
+            ambient_gain=ambient_gain, ambient_tint=ambient_tint,
         )
 
-    # 2. Prepare Layer 1 + Wall items (batch A) and Layer 2 Tabletop items (batch B)
+    # 2. Katman 1 + Duvar eşyaları (ana grup) ve Katman 2 Masaüstü eşyalar (üst grup) hazırlığı
     batch_main = []
     batch_top = []
+    cutaway_wall_items = []
     badge_queue = []
     base_pitch = float(target_pitch)
+    fh, fw = frame.shape[:2]
 
     for it in scene_items:
         if it.render_layer == 0 or it.render_layer == 3:
             continue
         if len(it.model.vertices) == 0 or len(it.model.faces) == 0:
+            continue
+        if room is not None and not it.is_grabbed and room.is_wall_item_on_cutaway(it, top_down_mode=False, ar_camera_mode=ar_camera_mode, w=fw, h=fh):
+            cutaway_wall_items.append(it)
             continue
 
         R, Ry, Rx, cos_x, sin_x, rad_y, eff_elev_y, is_plan_view, screen_pts = it._compute_frame_transform(
@@ -700,7 +705,10 @@ def render_scene_items(
         if len(visible_indices) == 0:
             visible_indices = np.arange(len(it.model.faces))
 
-        shaded_colors = it._shade_visible_faces(rot_normals_room, rot_normals_cam, visible_indices)
+        shaded_colors = it._shade_visible_faces(
+            rot_normals_room, rot_normals_cam, visible_indices,
+            ambient_gain=ambient_gain, ambient_tint=ambient_tint,
+        )
 
         ground_off = it.get_ground_offset_y(top_down_mode=False, pitch_deg=base_pitch)
         gy_floor = float(it.pos[1]) + ground_off
@@ -746,9 +754,27 @@ def render_scene_items(
             show_lock_badge=(it == hovered_item or it == active_item), room=room,
         )
 
-    # 3. Layer 3: Ceiling items on top
+    # 2.5 Kesilmiş (cutaway) ön duvarda kalan duvar eşyalarını odayı kapatmaması için yarı saydam çiz
+    for it in sorted(cutaway_wall_items, key=lambda x: float(x.pos[1])):
+        it._compute_frame_transform(frame.shape, top_down_mode=False, target_pitch=base_pitch, room_yaw=room_yaw)
+        x1, y1, x2, y2 = it.bounding_box
+        rx1, ry1 = max(0, x1 - 4), max(0, y1 - 4)
+        rx2, ry2 = min(fw, x2 + 4), min(fh, y2 + 4)
+        if rx2 > rx1 and ry2 > ry1:
+            roi_before = frame[ry1:ry2, rx1:rx2].copy()
+            it.render(
+                frame, top_down_mode=False, target_pitch=target_pitch,
+                room_yaw=room_yaw, show_lock_badge=False, room=room,
+                ambient_gain=ambient_gain, ambient_tint=ambient_tint,
+                draw_shadow=False, draw_badges=False,
+            )
+            roi_after = frame[ry1:ry2, rx1:rx2]
+            cv2.addWeighted(roi_after, 0.24, roi_before, 0.76, 0, roi_after)
+
+    # 3. Katman 3: En üstte tavan eşyaları
     for it in sorted((x for x in scene_items if x.render_layer == 3), key=lambda x: float(x.pos[1])):
         it.render(
             frame, top_down_mode=False, target_pitch=target_pitch,
             room_yaw=room_yaw, show_lock_badge=(it == hovered_item or it == active_item), room=room,
+            ambient_gain=ambient_gain, ambient_tint=ambient_tint,
         )
