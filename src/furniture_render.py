@@ -125,49 +125,45 @@ class FurnitureRender:
             self._draw_item_badge(frame, show_lock_badge, room)
 
     def _draw_item_badge(self, frame, show_lock_badge, room):
-        w = frame.shape[1]
         y1 = self.bounding_box[1]
         if self.is_locked and (show_lock_badge or self.is_grabbed):
-            lock_tag = "KİLİTLİ"
-            (tw, th), _ = get_text_size(lock_tag, 0.34, 1)
-            tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
-            ty = max(65, y1 - 8)
-            cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (30, 52, 82), -1)
-            cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (80, 185, 255), 1, cv2.LINE_AA)
-            put_text(frame, lock_tag, (tx, ty), 0.34, (130, 220, 255), 1)
+            self._draw_badge_box(
+                frame, self.pos[0], y1, "KİLİTLİ", 0.34, 1,
+                bg_col=(30, 52, 82), text_col=(130, 220, 255), border_col=(80, 185, 255),
+            )
         elif self.obstruction_warning:
-            warn_tag = self.obstruction_warning
-            (tw, th), _ = get_text_size(warn_tag, 0.36, 2)
-            tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
-            ty = max(65, y1 - 8)
-            cv2.rectangle(frame, (tx - 6, ty - th - 4), (tx + tw + 6, ty + 4), (15, 65, 165), -1)
-            cv2.rectangle(frame, (tx - 6, ty - th - 4), (tx + tw + 6, ty + 4), (40, 160, 255), 1, cv2.LINE_AA)
-            put_text(frame, warn_tag, (tx, ty), 0.36, (255, 255, 255), 2)
+            self._draw_badge_box(
+                frame, self.pos[0], y1, self.obstruction_warning, 0.36, 2,
+                bg_col=(15, 65, 165), text_col=(255, 255, 255), border_col=(40, 160, 255), pad_x=6, pad_y=4,
+            )
         elif self.is_grabbed:
             if self.is_colliding:
-                warn_tag = "ÇARPIŞMA UYARISI!"
-                (tw, th), _ = get_text_size(warn_tag, 0.38, 2)
-                tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
-                ty = max(65, y1 - 8)
-                cv2.rectangle(frame, (tx - 6, ty - th - 4), (tx + tw + 6, ty + 4), (20, 25, 160), -1)
-                cv2.rectangle(frame, (tx - 6, ty - th - 4), (tx + tw + 6, ty + 4), (60, 80, 255), 1, cv2.LINE_AA)
-                put_text(frame, warn_tag, (tx, ty), 0.38, (255, 255, 255), 2)
+                self._draw_badge_box(
+                    frame, self.pos[0], y1, "ÇARPIŞMA UYARISI!", 0.38, 2,
+                    bg_col=(20, 25, 160), text_col=(255, 255, 255), border_col=(60, 80, 255), pad_x=6, pad_y=4,
+                )
             elif self.elevation_px > 5.0 and self.is_tabletop_item and not self.is_wall_item:
-                elev_tag = "ÜST YÜZEYDE"
-                (tw, th), _ = get_text_size(elev_tag, 0.34, 1)
-                tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
-                ty = max(65, y1 - 8)
-                cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (20, 55, 35), -1)
-                put_text(frame, elev_tag, (tx, ty), 0.34, (120, 255, 180), 1)
+                self._draw_badge_box(
+                    frame, self.pos[0], y1, "ÜST YÜZEYDE", 0.34, 1,
+                    bg_col=(20, 55, 35), text_col=(120, 255, 180),
+                )
             else:
                 w_cm, d_cm, h_cm = self.get_metric_dimensions_cm(room)
-                dim_tag = f"{w_cm}x{d_cm}x{h_cm} cm"
-                (tw, th), _ = get_text_size(dim_tag, 0.33, 1)
-                tx = max(6, min(w - tw - 10, int(self.pos[0]) - tw // 2))
-                ty = max(65, y1 - 8)
-                cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (20, 28, 38), -1)
-                cv2.rectangle(frame, (tx - 5, ty - th - 3), (tx + tw + 5, ty + 3), (0, 210, 240), 1, cv2.LINE_AA)
-                put_text(frame, dim_tag, (tx, ty), 0.33, (170, 240, 255), 1)
+                self._draw_badge_box(
+                    frame, self.pos[0], y1, f"{w_cm}x{d_cm}x{h_cm} cm", 0.33, 1,
+                    bg_col=(20, 28, 38), text_col=(170, 240, 255), border_col=(0, 210, 240),
+                )
+
+    @staticmethod
+    def _draw_badge_box(frame, center_x, top_y, text, font_scale, thickness, bg_col, text_col, border_col=None, pad_x=5, pad_y=3):
+        w = frame.shape[1]
+        (tw, th), _ = get_text_size(text, font_scale, thickness)
+        tx = max(6, min(w - tw - 10, int(center_x) - tw // 2))
+        ty = max(65, top_y - 8)
+        cv2.rectangle(frame, (tx - pad_x, ty - th - pad_y), (tx + tw + pad_x, ty + pad_y), bg_col, -1)
+        if border_col is not None:
+            cv2.rectangle(frame, (tx - pad_x, ty - th - pad_y), (tx + tw + pad_x, ty + pad_y), border_col, 1, cv2.LINE_AA)
+        put_text(frame, text, (tx, ty), font_scale, text_col, thickness)
 
     def _draw_plan_annotation(self, frame, rad_y, room):
         h, w = frame.shape[:2]
@@ -202,14 +198,16 @@ class FurnitureRender:
         cv2.rectangle(frame, (tx - 4, ty - th - 3), (tx + tw + 4, ty + 3), (18, 24, 34), -1)
         put_text(frame, tag, (tx, ty), 0.34, (60, 175, 255) if self.obstruction_warning else (0, 230, 255), 1)
 
-    def render(self, frame, draw_wireframe=False, top_down_mode=False, target_pitch=16.0, room_yaw=215.0, show_lock_badge=False, room=None, ambient_gain=1.0, ambient_tint=(1.0, 1.0, 1.0), draw_badges=True):
+    def render(self, frame, draw_wireframe=False, top_down_mode=False, target_pitch=16.0, room_yaw=215.0, show_lock_badge=False, room=None, ambient_gain=1.0, ambient_tint=(1.0, 1.0, 1.0), draw_badges=True, transform=None):
         """Tek bir 3B mobilya modelini arka yüz eleme ve stüdyo aydınlatması ile kare üzerine çizer."""
         if len(self.model.vertices) == 0 or len(self.model.faces) == 0:
             return
 
-        R, Ry, Rx, cos_x, _, rad_y, _, is_plan_view, screen_pts = self._compute_frame_transform(
-            frame.shape, top_down_mode=top_down_mode, target_pitch=target_pitch, room_yaw=room_yaw
-        )
+        if transform is None:
+            transform = self._compute_frame_transform(
+                frame.shape, top_down_mode=top_down_mode, target_pitch=target_pitch, room_yaw=room_yaw
+            )
+        R, Ry, Rx, cos_x, _, rad_y, _, is_plan_view, screen_pts = transform
 
         rot_normals_room = self.model.face_normals @ Ry.T
         rot_normals_cam = rot_normals_room @ Rx.T
