@@ -1,34 +1,36 @@
 """
-Drawer Module
-Handles the slide-up Asset Drawer, dynamic furniture catalog loading,
-category filter chips, fast pagination buttons (<< Önceki / Sonraki >>),
-horizontal edge scrolling, and deliberate dwell-time item selection.
+Alt Mobilya Çekmecesi Modülü
+Yukarı açılan katalog çekmecesini, kategori filtrelerini, canlı aramayı, sayfalama
+düğmelerini (<< Önceki / Sonraki >>), kenar kaydırmayı ve bekleme seçimi alanlarını yönetir.
 """
 
 import cv2
 import numpy as np
 from src.catalog import AssetCatalog
+from src.draw_utils import blend_rect
 from src.text_renderer import put_text, get_text_size
 
 
 class FurnitureDrawer:
+    """Kategorili, aranabilir ve kaydırılabilir alt mobilya kataloğu çekmecesi."""
+
     def __init__(self, assets_dir=None, screen_w=1280, screen_h=720):
         self.w = screen_w
         self.h = screen_h
 
-        # Dynamic Catalog
+        # Dinamik Katalog
         self.catalog = AssetCatalog(assets_dir=assets_dir)
         self.active_category = "TÜMÜ"
         self.search_query = ""
         self.search_active = False
         self.filtered_items = self.catalog.get_items(self.active_category, self.search_query)
 
-        # Drawer State & Animation
+        # Çekmece Durumu ve Açılma Animasyonu
         self.is_open = False
         self.max_height = 192
         self.current_height = 0.0
 
-        # Horizontal Scroll
+        # Yatay Kaydırma
         self.scroll_x = 0.0
         self.target_scroll_x = 0.0
         self.card_w = 106
@@ -36,14 +38,16 @@ class FurnitureDrawer:
         self.card_gap = 12
         self.padding_x = 24
 
-        # Swipe gesture tracking
+        # Düz el hareketi (swipe) geçmişi
         self.wrist_history = []
 
-        # Category chip regions, search box, & pagination button regions
+        # Etkileşimli düğme sınır kutuları
         self.category_chips = []
         self.nav_buttons = []
         self.search_box_bbox = None
         self.clear_btn_bbox = None
+        self._cat_counts_query = None
+        self._cat_counts_cache = {}
 
     def _refresh_items(self):
         self.filtered_items = self.catalog.get_items(self.active_category, self.search_query)
@@ -51,7 +55,7 @@ class FurnitureDrawer:
         self.target_scroll_x = 0.0
 
     def set_category(self, cat_name):
-        """Switches active category and resets scroll."""
+        """Aktif kategoriyi değiştirir ve yatay kaydırmayı sıfırlar."""
         if cat_name == "TUMU":
             cat_name = "TÜMÜ"
         if cat_name in AssetCatalog.CATEGORIES and cat_name != self.active_category:
@@ -59,35 +63,40 @@ class FurnitureDrawer:
             self._refresh_items()
 
     def set_search_query(self, query):
-        """Updates catalog search query and refreshes filtered items."""
+        """Arama metnini günceller ve listeyi yeniler."""
         self.search_query = str(query)[:24]
         self._refresh_items()
 
     def clear_search(self):
-        """Clears the search query and deactivates typing mode."""
+        """Arama metnini temizler ve yazma modundan çıkar."""
         self.search_query = ""
         self.search_active = False
         self._refresh_items()
 
     def append_search_char(self, ch):
+        """Arama kutusuna tek karakter ekler."""
         if len(self.search_query) < 24:
             self.search_query += ch
             self._refresh_items()
 
     def backspace_search(self):
+        """Arama metninden son karakteri siler."""
         if self.search_query:
             self.search_query = self.search_query[:-1]
             self._refresh_items()
 
     def toggle(self):
+        """Çekmeceyi açar veya kapatır."""
         self.is_open = not self.is_open
         if not self.is_open:
             self.search_active = False
 
     def open(self):
+        """Çekmeceyi açar."""
         self.is_open = True
 
     def close(self):
+        """Çekmeceyi ve arama yazma modunu kapatır."""
         self.is_open = False
         self.search_active = False
 
@@ -96,20 +105,17 @@ class FurnitureDrawer:
         return max(0.0, float(total_content_w - self.w))
 
     def page_prev(self):
-        """Jumps one screen width to the left."""
+        """Bir ekran genişliği sola atlar."""
         step = float((self.card_w + self.card_gap) * 7)
         self.target_scroll_x = max(0.0, self.target_scroll_x - step)
 
     def page_next(self):
-        """Jumps one screen width to the right."""
+        """Bir ekran genişliği sağa atlar."""
         step = float((self.card_w + self.card_gap) * 7)
         self.target_scroll_x = min(self._max_scroll(), self.target_scroll_x + step)
 
     def update_gesture(self, landmarks, fingers):
-        """
-        Detects flat hand moving upwards to open drawer,
-        or flat hand moving downwards to close drawer.
-        """
+        """Düz elin yukarı hareketiyle çekmeceyi açar, aşağı hareketiyle kapatır."""
         if not landmarks or len(landmarks) < 21:
             self.wrist_history.clear()
             return
@@ -136,7 +142,7 @@ class FurnitureDrawer:
                 self.wrist_history.clear()
 
     def update_scroll(self, cursor_pos):
-        """Smoothly scrolls the drawer cards if cursor is near left or right edges."""
+        """İmleç çekmecenin sağ veya sol kenarına yaklaşınca kartları yumuşakça kaydırır."""
         if not self.is_open or self.current_height < 80:
             return
 
@@ -156,19 +162,19 @@ class FurnitureDrawer:
         self.scroll_x = 0.80 * self.scroll_x + 0.20 * self.target_scroll_x
 
     def check_tab_click(self, cursor_pos):
-        """Checks if cursor clicked on the toggle tab."""
+        """İmlecin alt çekmece aç/kapa kulakçığı üzerinde olup olmadığını denetler."""
         if cursor_pos is None:
             return False
         cx, cy = cursor_pos
         tab_w = 285
-        tab_h = 32
+        tab_h = 28
         tab_x = (self.w - tab_w) // 2
         tab_y = int(self.h - self.current_height - tab_h)
 
         return (tab_x <= cx <= tab_x + tab_w) and (tab_y <= cy <= tab_y + tab_h)
 
     def check_category_click(self, cursor_pos):
-        """Checks if cursor clicked any category filter chip, search box, or pagination button."""
+        """İmlecin kategori düğmeleri, arama kutusu veya sayfalama butonlarından birine gelip gelmediğini döner."""
         if not self.is_open or cursor_pos is None or self.current_height < 100:
             return None
         cx, cy = cursor_pos
@@ -191,7 +197,7 @@ class FurnitureDrawer:
         return None
 
     def get_hovered_card(self, cursor_pos):
-        """Returns the catalog item dict under cursor if drawer is open."""
+        """Çekmece açıkken imlecin altındaki katalog eşyası sözlüğünü döner."""
         if not self.is_open or cursor_pos is None or self.current_height < 130:
             return None
 
@@ -206,25 +212,21 @@ class FurnitureDrawer:
 
         return None
 
-    @staticmethod
-    def _blend_rect(frame, x1, y1, x2, y2, bg_bgr, alpha):
-        """Alpha-blends a solid rectangle directly in-place on its clipped ROI without copying the full frame."""
-        fh, fw = frame.shape[:2]
-        rx1, ry1 = max(0, int(x1)), max(0, int(y1))
-        rx2, ry2 = min(fw, int(x2)), min(fh, int(y2))
-        if rx2 <= rx1 or ry2 <= ry1:
-            return
-        roi = frame[ry1:ry2, rx1:rx2]
-        fill = np.empty_like(roi)
-        fill[:] = bg_bgr
-        cv2.addWeighted(fill, alpha, roi, 1.0 - alpha, 0, roi)
+    def _get_category_counts(self):
+        if self._cat_counts_query != self.search_query or not self._cat_counts_cache:
+            self._cat_counts_cache = {
+                cat: len(self.catalog.get_items(cat, self.search_query))
+                for cat in AssetCatalog.CATEGORIES
+            }
+            self._cat_counts_query = self.search_query
+        return self._cat_counts_cache
 
     def draw(self, frame, cursor_pos=None):
-        """Renders the drawer, category chips, pagination buttons, bottom tab, and cards."""
+        """Çekmece gövdesini, kategori çiplerini, arama kutusunu, sayfalama butonlarını ve kartları çizer."""
         target_h = float(self.max_height) if self.is_open else 0.0
         self.current_height = 0.82 * self.current_height + 0.18 * target_h
 
-        # 1. DRAW BOTTOM HANDLE TAB
+        # 1. Alt tutamak sekmesini çiz
         tab_w = 285
         tab_h = 28
         tab_x = (self.w - tab_w) // 2
@@ -232,7 +234,7 @@ class FurnitureDrawer:
 
         tab_hovered = self.check_tab_click(cursor_pos)
         tab_bg = (35, 40, 50) if tab_hovered else (24, 26, 32)
-        self._blend_rect(frame, tab_x, tab_y, tab_x + tab_w, tab_y + tab_h, tab_bg, 0.9)
+        blend_rect(frame, tab_x, tab_y, tab_x + tab_w, tab_y + tab_h, tab_bg, 0.9)
 
         tab_border = (0, 230, 255) if tab_hovered else (75, 80, 95)
         cv2.rectangle(frame, (tab_x, tab_y), (tab_x + tab_w, tab_y + tab_h), tab_border, 1, cv2.LINE_AA)
@@ -242,15 +244,15 @@ class FurnitureDrawer:
         text_col = (0, 230, 255) if tab_hovered else (200, 205, 215)
         put_text(frame, tab_text, (tab_x + 12, tab_y + 19), 0.40, text_col, 1)
 
-        # 2. DRAW DRAWER BODY
+        # 2. Çekmece gövdesini çiz
         if self.current_height > 10:
             dh = int(self.current_height)
             drawer_top = self.h - dh
 
-            self._blend_rect(frame, 0, drawer_top, self.w, self.h, (16, 18, 24), 0.93)
+            blend_rect(frame, 0, drawer_top, self.w, self.h, (16, 18, 24), 0.93)
             cv2.line(frame, (0, drawer_top), (self.w, drawer_top), (0, 215, 255), 2, cv2.LINE_AA)
 
-            # Draw Category Chips Bar at top of drawer
+            # Üst kategori çipleri çubuğu
             chip_y = drawer_top + 8
             chip_h = 24
             curr_chip_x = self.padding_x
@@ -258,9 +260,10 @@ class FurnitureDrawer:
             self.nav_buttons = []
             self.search_box_bbox = None
             self.clear_btn_bbox = None
+            cat_counts = self._get_category_counts()
 
             for cat in AssetCatalog.CATEGORIES:
-                cat_count = len(self.catalog.get_items(cat, self.search_query))
+                cat_count = cat_counts.get(cat, 0)
                 cat_label = f"{cat} ({cat_count})"
                 text_size, _ = get_text_size(cat_label, 0.34, 1)
                 chip_w = text_size[0] + 12
@@ -285,11 +288,11 @@ class FurnitureDrawer:
                 })
                 curr_chip_x += chip_w + 5
 
-            # Search Box between category chips and pagination controls
+            # Kategori çipleri ile sayfalama arasında canlı arama kutusu
             nav_start_x = self.w - 222
             search_x = curr_chip_x + 6
-            search_w = min(215, max(120, nav_start_x - search_x - 10))
-            if search_w >= 110:
+            search_w = min(215, nav_start_x - search_x - 10)
+            if search_w >= 85:
                 is_search_hov = False
                 if cursor_pos:
                     cx, cy = cursor_pos
@@ -317,7 +320,7 @@ class FurnitureDrawer:
                     put_text(frame, "X", (cl_x1 + 6, chip_y + 16), 0.33, (255, 150, 150), 1)
                     self.clear_btn_bbox = (cl_x1, chip_y + 2, cl_x2, chip_y + chip_h - 2)
 
-            # Fast Pagination Buttons on top-right of drawer bar
+            # Sağ üstte hızlı sayfalama butonları
             max_scr = self._max_scroll()
             total_pages = max(1, int(np.ceil((max_scr + self.w) / float(self.w))))
             curr_page = min(total_pages, int(round(self.scroll_x / max(1.0, float(self.w) * 0.75))) + 1)
@@ -348,7 +351,7 @@ class FurnitureDrawer:
             page_lbl = f"{curr_page}/{total_pages}"
             put_text(frame, page_lbl, (nav_x + 2, chip_y + 17), 0.35, (150, 165, 185), 1)
 
-            # Draw Cards
+            # Mobilya kartlarını çiz
             card_y = drawer_top + 42
             if not self.filtered_items:
                 empty_msg = f"'{self.search_query}' aramasıyla eşleşen eşya bulunamadı."
@@ -366,12 +369,12 @@ class FurnitureDrawer:
                     is_card_hovered = (card_x <= cx <= card_x + self.card_w) and (card_y <= cy <= card_y + self.card_h)
 
                 card_bg = (40, 48, 62) if is_card_hovered else (26, 28, 36)
-                self._blend_rect(frame, card_x, card_y, card_x + self.card_w, card_y + self.card_h, card_bg, 0.9)
+                blend_rect(frame, card_x, card_y, card_x + self.card_w, card_y + self.card_h, card_bg, 0.9)
 
                 card_border = (0, 255, 220) if is_card_hovered else (55, 60, 72)
                 cv2.rectangle(frame, (card_x, card_y), (card_x + self.card_w, card_y + self.card_h), card_border, 1, cv2.LINE_AA)
 
-                # Draw 2D Icon from catalog thumbnail cache
+                # Önbellekteki 2B önizleme simgesini yerleştir
                 icon = self.catalog.get_thumbnail(item, size=(58, 58))
                 if icon is not None and icon.shape[0] > 0:
                     iw, ih = icon.shape[1], icon.shape[0]
@@ -388,7 +391,7 @@ class FurnitureDrawer:
                         else:
                             frame[iy:iy+ih, ix:ix+iw] = icon[:, :, :3]
 
-                # Draw Turkish Name cleanly wrapped on 1 or 2 lines
+                # Türkçe eşya adını 1 veya 2 satıra sığdır
                 name_words = item["name"].split()
                 if len(name_words) == 1:
                     put_text(frame, name_words[0], (card_x + 6, card_y + self.card_h - 14), 0.34, (235, 235, 245), 1)
@@ -401,7 +404,7 @@ class FurnitureDrawer:
                     put_text(frame, line1, (card_x + 6, card_y + self.card_h - 23), 0.33, (235, 235, 245), 1)
                     put_text(frame, line2, (card_x + 6, card_y + self.card_h - 8), 0.32, (195, 205, 220), 1)
 
-            # Scroll edge indicators
+            # Yatay kaydırma kenar göstergeleri
             if self.scroll_x > 10:
                 put_text(frame, "<", (10, drawer_top + 105), 0.75, (0, 220, 255), 2)
             if self.scroll_x < max_scr - 10:
