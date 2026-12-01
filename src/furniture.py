@@ -1,7 +1,7 @@
 """
 3B Mobilya ve Render Modülü
 Wavefront OBJ/MTL yüklemeyi, vektörize 3B projeksiyon ve dönüşümleri, renk boyamayı,
-dışbükey zarf (convex-hull) zemin gölgesini, masaüstü/duvar yükseltmeyi ve çarpışmayı yönetir.
+dışbükey zarf (convex-hull) taban izini, masaüstü/duvar yükseltmeyi ve çarpışmayı yönetir.
 """
 
 import os
@@ -412,9 +412,8 @@ class FurnitureItem:
         is_plan_view = (self.rotation_x > 55.0)
         return R, Ry, Rx, cos_x, sin_x, rad_y, eff_elev_y, is_plan_view, screen_pts
 
-    def _compute_shadow_and_footprint(self, frame, R, cos_x, eff_elev_y, is_plan_view, draw_shadow=True):
-        """Zemin taban izi kutusunu günceller ve 3B görünümde çift katmanlı yumuşak temas gölgesi çizer."""
-        h, w = frame.shape[:2]
+    def _compute_footprint(self, R, cos_x):
+        """Eşyanın 3B taban halkasından zemin taban izi (footprint) dikdörtgenini günceller."""
         x1, y1, x2, y2 = self.bounding_box
         if self.is_floor_item or not hasattr(self.model, "dimensions"):
             self.footprint_box = (float(x1), float(y1), float(x2), float(y2))
@@ -433,8 +432,6 @@ class FurnitureItem:
 
         rot_sh = base_ring @ R.T
         sh_x = rot_sh[:, 0] * self.scale + self.pos[0]
-        sh_y = -rot_sh[:, 1] * self.scale + self.pos[1] - eff_elev_y + (5.0 if self.is_grabbed else 2.0)
-        sh_pts = np.column_stack((sh_x, sh_y)).astype(np.int32)
 
         y_floor_val = -float(self.model.dimensions[1]) * 0.5
         center_y_shift = -cos_x * y_floor_val * self.scale
@@ -443,32 +440,6 @@ class FurnitureItem:
         fx2 = float(np.max(sh_x))
         fy2 = float(np.max(-rot_sh[:, 1] * self.scale + self.pos[1] - center_y_shift))
         self.footprint_box = (fx1, fy1, fx2, fy2)
-
-        if not draw_shadow or is_plan_view:
-            return
-
-        # Çift katmanlı yumuşak temas gölgesi (yarı gölge + çekirdek gölge)
-        sx1 = max(0, int(np.min(sh_x)) - 10)
-        sy1 = max(0, int(np.min(sh_y)) - 8)
-        sx2 = min(w, int(np.max(sh_x)) + 12)
-        sy2 = min(h, int(np.max(sh_y)) + 10)
-        if sx2 > sx1 and sy2 > sy1:
-            roi = frame[sy1:sy2, sx1:sx2]
-            local_pts = sh_pts - np.array([[sx1, sy1]], dtype=np.int32)
-            # Sağ üst pencere/ana ışıktan uzağa hafif yarı gölge kaydırması
-            penumbra_pts = local_pts + np.array([[3, 2]], dtype=np.int32)
-            sh_overlay = roi.copy()
-            sh_col = (15, 15, 95) if (self.is_grabbed and self.is_colliding) else (10, 12, 16)
-            cv2.fillPoly(sh_overlay, [penumbra_pts], sh_col, lineType=cv2.LINE_AA)
-            cv2.addWeighted(sh_overlay, 0.14 if self.is_grabbed else 0.18, roi, 0.86 if self.is_grabbed else 0.82, 0, roi)
-
-            core_overlay = roi.copy()
-            cv2.fillPoly(core_overlay, [local_pts], sh_col, lineType=cv2.LINE_AA)
-            alpha_core = 0.20 if self.is_grabbed else 0.28
-            cv2.addWeighted(core_overlay, alpha_core, roi, 1.0 - alpha_core, 0, roi)
-            if self.is_grabbed:
-                outline_col = (40, 60, 255) if self.is_colliding else (0, 220, 255)
-                cv2.polylines(roi, [local_pts], True, outline_col, 1, lineType=cv2.LINE_AA)
 
     def _shade_visible_faces(self, rot_normals_room, rot_normals_cam, visible_indices, ambient_gain=1.0, ambient_tint=(1.0, 1.0, 1.0)):
         """Görünür yüzeylere 3 noktalı stüdyo aydınlatması ve AR ortam ışığı kazancı/tonu uygular."""
@@ -587,12 +558,12 @@ class FurnitureItem:
             cv2.rectangle(frame, (tx - 4, ty - th - 3), (tx + tw + 4, ty + 3), (18, 24, 34), -1)
             put_text(frame, tag, (tx, ty), 0.34, (60, 175, 255) if self.obstruction_warning else (0, 230, 255), 1)
 
-    def render(self, frame, draw_wireframe=False, top_down_mode=False, target_pitch=16.0, room_yaw=215.0, show_lock_badge=False, room=None, ambient_gain=1.0, ambient_tint=(1.0, 1.0, 1.0), draw_shadow=True, draw_badges=True):
-        """Tek bir 3B mobilya modelini arka yüz eleme, gölge ve aydınlatma ile kare üzerine çizer."""
+    def render(self, frame, draw_wireframe=False, top_down_mode=False, target_pitch=16.0, room_yaw=215.0, show_lock_badge=False, room=None, ambient_gain=1.0, ambient_tint=(1.0, 1.0, 1.0), draw_badges=True):
+        """Tek bir 3B mobilya modelini arka yüz eleme ve stüdyo aydınlatması ile kare üzerine çizer."""
         if len(self.model.vertices) == 0 or len(self.model.faces) == 0:
             return
 
-        R, Ry, Rx, cos_x, _, rad_y, eff_elev_y, is_plan_view, screen_pts = self._compute_frame_transform(
+        R, Ry, Rx, cos_x, _, rad_y, _, is_plan_view, screen_pts = self._compute_frame_transform(
             frame.shape, top_down_mode=top_down_mode, target_pitch=target_pitch, room_yaw=room_yaw
         )
 
@@ -608,7 +579,7 @@ class FurnitureItem:
         vis_depths = face_depths[visible_indices]
         sorted_vis = visible_indices[np.argsort(vis_depths)]
 
-        self._compute_shadow_and_footprint(frame, R, cos_x, eff_elev_y, is_plan_view, draw_shadow=draw_shadow)
+        self._compute_footprint(R, cos_x)
         shaded_colors = self._shade_visible_faces(
             rot_normals_room, rot_normals_cam, sorted_vis,
             ambient_gain=ambient_gain, ambient_tint=ambient_tint,
@@ -696,7 +667,7 @@ def render_scene_items(
         R, Ry, Rx, cos_x, sin_x, rad_y, eff_elev_y, is_plan_view, screen_pts = it._compute_frame_transform(
             frame.shape, top_down_mode=False, target_pitch=base_pitch, room_yaw=room_yaw
         )
-        it._compute_shadow_and_footprint(frame, R, cos_x, eff_elev_y, is_plan_view, draw_shadow=True)
+        it._compute_footprint(R, cos_x)
 
         rot_normals_room = it.model.face_normals @ Ry.T
         rot_normals_cam = rot_normals_room @ Rx.T
@@ -766,7 +737,7 @@ def render_scene_items(
                 frame, top_down_mode=False, target_pitch=target_pitch,
                 room_yaw=room_yaw, show_lock_badge=False, room=room,
                 ambient_gain=ambient_gain, ambient_tint=ambient_tint,
-                draw_shadow=False, draw_badges=False,
+                draw_badges=False,
             )
             roi_after = frame[ry1:ry2, rx1:rx2]
             cv2.addWeighted(roi_after, 0.24, roi_before, 0.76, 0, roi_after)
