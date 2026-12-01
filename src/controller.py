@@ -114,6 +114,9 @@ class StudioController:
         self.left_start_scale = 135.0
         self.left_start_rot = 215.0
         self.left_release_grace_since = 0.0
+        self.left_pinch_streak = 0
+        self.left_rearm_until = 0.0
+        self._prev_left_drive_y = None
         self.was_left_pinching_prev = False
         self.left_locked_item = None
         self.left_active_axis = None
@@ -603,6 +606,8 @@ class StudioController:
         self.left_anchor_drive_pt = None
         self.left_anchor_visual_pt = None
         self.left_release_grace_since = 0.0
+        self.left_pinch_streak = 0
+        self.left_rearm_until = now_f + 0.28
         self.scaling_cooldown_until = now_f + 0.14
         if self.held_item is not None and self.cursor.get_pos() is not None:
             cpos = self.cursor.get_pos()
@@ -610,19 +615,21 @@ class StudioController:
             self.offset_x = self.held_item.pos[0] - cpos[0]
             self.offset_y = eff_y - cpos[1]
 
-    def process_left_hand(self, left_hand, tracker):
+    def process_left_hand(self, left_hand, tracker, frame_h=720):
         now_t = time.time()
         if self.drawer.is_open or tracker is None:
             if self.is_scaling_mode:
                 self.finish_left_hand_scaling()
             self.was_left_pinching_prev = False
+            self.left_pinch_streak = 0
+            self._prev_left_drive_y = None
             self.left_ctrl_pt = None
             self.left_drive_pt = None
             self.target_scale_item = self.active_menu_item
             return
 
         if left_hand is not None:
-            left_pinch, lx_raw, ly_raw, _ = tracker.get_pinch(
+            left_pinch, lx_raw, ly_raw, pinch_dist = tracker.get_pinch(
                 left_hand,
                 threshold_px=40,
                 adaptive=True,
@@ -641,20 +648,32 @@ class StudioController:
 
             if self.left_drive_pt is None:
                 self.left_drive_pt = (float(palm_raw[0]), float(palm_raw[1]))
+                palm_vy = 0.0
             else:
+                prev_y = self._prev_left_drive_y if self._prev_left_drive_y is not None else self.left_drive_pt[1]
                 self.left_drive_pt = (
                     0.45 * float(palm_raw[0]) + 0.55 * self.left_drive_pt[0],
                     0.45 * float(palm_raw[1]) + 0.55 * self.left_drive_pt[1],
                 )
+                palm_vy = self.left_drive_pt[1] - prev_y
+            self._prev_left_drive_y = self.left_drive_pt[1]
 
+            in_rest_zone = self.left_drive_pt[1] > (float(frame_h) * 0.78)
+            dropping_down = palm_vy > 5.0
             hovered_left_item = self._find_hit_item((int(self.left_ctrl_pt[0]), int(self.left_ctrl_pt[1])))
 
-            # 1. Çimdik yakalandığında sürükleme modunu başlat (Basılı Tut-Sürükle)
-            if left_pinch and not self.is_scaling_mode:
+            if not self.is_scaling_mode:
+                if left_pinch and (now_t >= self.left_rearm_until) and not in_rest_zone and not dropping_down:
+                    self.left_pinch_streak += 1
+                else:
+                    self.left_pinch_streak = 0
+
+            # 1. Ardışık 3 kare boyunca kararlı çimdik onaylandığında sürüklemeyi başlat
+            if not self.is_scaling_mode and self.left_pinch_streak >= 3:
                 chosen = self.held_item or hovered_left_item or self.active_menu_item
                 if chosen is not None and chosen in self.scene_items:
                     if chosen.is_locked:
-                        if not self.was_left_pinching_prev:
+                        if self.left_pinch_streak == 3:
                             self.set_status(
                                 f"KİLİTLİ: {chosen.name} boyut/yön kilitli (Menüden kilidi açabilirsiniz).", "WARNING"
                             )
@@ -669,6 +688,7 @@ class StudioController:
                         self.left_start_rot = float(chosen.rotation_y)
                         self.left_active_axis = None
                         self.left_release_grace_since = 0.0
+                        self.left_pinch_streak = 0
                         self.set_status(
                             f"SOL EL SÜRÜKLÜYOR: {chosen.name} | Yukarı/Aşağı: Boyut, Sağ/Sol: Yön (Bırakınca Sabitlenir)",
                             "HOLDING",
@@ -676,9 +696,10 @@ class StudioController:
 
             # 2. Çimdik basılı tutulduğu sürece başlangıç çapasına göre ölçek/yön güncelle
             if self.is_scaling_mode:
+                is_loosening = tracker.is_pinch_loosening(left_hand, pinch_dist) if hasattr(tracker, "is_pinch_loosening") else False
                 if self.left_locked_item is None or self.left_locked_item not in self.scene_items:
                     self.finish_left_hand_scaling()
-                elif left_pinch:
+                elif left_pinch and not is_loosening:
                     self.left_release_grace_since = 0.0
                     total_dx = self.left_drive_pt[0] - self.left_anchor_drive_pt[0]
                     total_dy_up = self.left_anchor_drive_pt[1] - self.left_drive_pt[1]
@@ -694,10 +715,10 @@ class StudioController:
                     self.target_scale_item = self.left_locked_item
                     self.current_mode = f"SOL EL AKTİF: {self.left_locked_item.name} (Bırakınca Sabitlenir)"
                 else:
-                    # Parmak açılırken avuç referansı dondurulur; 0.10 sn sonra temizce sabitlenir
+                    # Parmaklar gevşemeye/açılmaya başladığında boyutu dondur; 0.08 sn sonra temizce sabitle
                     if self.left_release_grace_since == 0.0:
                         self.left_release_grace_since = now_t
-                    elif now_t - self.left_release_grace_since >= 0.10:
+                    elif (not left_pinch and now_t - self.left_release_grace_since >= 0.08) or (now_t - self.left_release_grace_since >= 0.16):
                         self.finish_left_hand_scaling()
                     if self.is_scaling_mode and self.left_locked_item is not None:
                         self.target_scale_item = self.left_locked_item
@@ -706,6 +727,8 @@ class StudioController:
 
             self.was_left_pinching_prev = left_pinch
         else:
+            self.left_pinch_streak = 0
+            self._prev_left_drive_y = None
             # El kadraj kenarında 1-2 kare kaybolursa hemen kesme; devam ederse sabitle
             if self.is_scaling_mode:
                 if self.left_release_grace_since == 0.0:
