@@ -1,7 +1,7 @@
 """
-TrueType Turkish Text Renderer Module
-Provides ultra-fast, cached anti-aliased Unicode/Turkish text rendering (ç, ğ, ı, ö, ş, ü, Ç, Ğ, İ, Ö, Ş, Ü, °, m²)
-on OpenCV BGR frames using Pillow TrueType fonts with a drop-in baseline-compatible API.
+TrueType Türkçe Metin Çizim Modülü
+Pillow TrueType yazı tipleri ve bellek önbelleği ile OpenCV BGR kareleri üzerinde
+hızlı, kenar yumuşatmalı Türkçe Unicode metin (ç, ğ, ı, ö, ş, ü, Ç, Ğ, İ, Ö, Ş, Ü, °, m²) çizer.
 """
 
 import os
@@ -37,7 +37,7 @@ _MAX_CACHE_SIZE = 2500
 
 
 def _scale_to_px(font_scale):
-    """Converts OpenCV Hershey font_scale (~0.32..0.85) to TrueType pixel height."""
+    """OpenCV Hershey yazı ölçeğini (~0.32..0.85) TrueType piksel yüksekliğine çevirir."""
     return max(10, int(round(font_scale * 31.0)))
 
 
@@ -68,8 +68,8 @@ def _get_font(px_size, bold=False):
 
 def _get_rendered_mask(text, px_size, bold=False):
     """
-    Returns (mask_uint8, baseline_offset_y, width, height) for the given string.
-    Cached in memory so repeated frames cost near-zero CPU time.
+    Verilen metin için (maske_uint8, taban_çizgisi_y, genişlik, yükseklik) döner.
+    Tekrar eden karelerde CPU yükünü sıfıra indirmek için önbellekte tutulur.
     """
     key = (text, px_size, bold)
     if key in _GLYPH_MASK_CACHE:
@@ -80,7 +80,7 @@ def _get_rendered_mask(text, px_size, bold=False):
         return None
 
     try:
-        ascent, descent = font.getmetrics()
+        ascent, _ = font.getmetrics()
         bbox = font.getbbox(text)
         if bbox is None:
             return None
@@ -92,13 +92,13 @@ def _get_rendered_mask(text, px_size, bold=False):
         draw = ImageDraw.Draw(img)
         draw.text((-left + 1, -top + 1), text, font=font, fill=255)
         mask = np.array(img, dtype=np.uint8)
-        # Distance from top of rendered bitmap to typographic baseline
+        # Oluşturulan bitmap üstünden tipografik taban çizgisine olan mesafe
         baseline_y = max(1, ascent - top + 1)
     except Exception:
         return None
 
     if len(_GLYPH_MASK_CACHE) >= _MAX_CACHE_SIZE:
-        # Evict oldest quarter
+        # Önbellek dolduğunda en eski çeyreği temizle
         keys = list(_GLYPH_MASK_CACHE.keys())[: _MAX_CACHE_SIZE // 4]
         for k in keys:
             _GLYPH_MASK_CACHE.pop(k, None)
@@ -109,10 +109,7 @@ def _get_rendered_mask(text, px_size, bold=False):
 
 
 def get_text_size(text, font_scale=0.42, thickness=1):
-    """
-    Drop-in replacement for cv2.getTextSize(text, font, font_scale, thickness)[0].
-    Returns ((width, height), baseline).
-    """
+    """cv2.getTextSize ile uyumlu metin boyut ölçümü; ((genişlik, yükseklik), taban) döner."""
     text = str(text)
     if not text:
         return (0, 0), 0
@@ -129,8 +126,8 @@ def get_text_size(text, font_scale=0.42, thickness=1):
 
 def put_text(frame, text, org, font_scale=0.42, color=(255, 255, 255), thickness=1):
     """
-    Drop-in replacement for cv2.putText with full Turkish Unicode support.
-    `org` is (x, y) bottom-left baseline coordinate, matching cv2.putText convention.
+    Tam Türkçe Unicode destekli cv2.putText alternatifi.
+    `org` koordinatı (x, y) sol-alt taban çizgisi olarak yorumlanır.
     """
     if frame is None or not text:
         return frame
@@ -150,7 +147,7 @@ def put_text(frame, text, org, font_scale=0.42, color=(255, 255, 255), thickness
     x0 = int(org[0])
     y0 = int(org[1]) - baseline_y
 
-    # Clip to frame boundaries
+    # Kare sınırlarına kırp
     sx1 = max(0, x0)
     sy1 = max(0, y0)
     sx2 = min(fw, x0 + mw)
