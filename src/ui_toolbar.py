@@ -14,7 +14,6 @@ class ToolbarOverlay:
         active_preset=None,
         can_undo=False,
         can_redo=False,
-        room=None,
         ar_camera_mode=False,
         active_slot=1,
         show_pip_camera=True,
