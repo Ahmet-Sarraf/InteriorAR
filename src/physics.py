@@ -271,9 +271,9 @@ def compute_left_hand_anchor_transform(
     start_scale,
     start_rot,
     active_axis=None,
-    deadzone_px=9.0,
-    scale_per_px=1.35,
-    rot_per_px=1.05,
+    deadzone_px=13.0,
+    scale_per_px=1.10,
+    rot_per_px=0.88,
 ):
     """
     Çimdik başlangıç çapasına (anchor) göre mutlak yer değiştirmeden yeni ölçek ve açıyı hesaplar.
