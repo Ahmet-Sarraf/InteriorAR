@@ -3,7 +3,12 @@ import time
 import unittest
 import numpy as np
 
-from src.physics import compute_smart_alignment, step_left_hand_transform, update_scene_physics
+from src.physics import (
+    compute_left_hand_anchor_transform,
+    compute_smart_alignment,
+    step_left_hand_transform,
+    update_scene_physics,
+)
 from src.controller import StudioController
 from src.cursor import AirCursor
 from src.drawer import FurnitureDrawer
@@ -121,7 +126,7 @@ class TestInteraction(unittest.TestCase):
 
     def test_left_hand_axis_lock_prevents_cross_axis_drift(self):
         # Micro tremor inside deadzone does nothing
-        ds, dr, axis, idle = step_left_hand_transform(1.0, 0.9, None, 0.0, 10.0)
+        ds, dr, axis, idle = step_left_hand_transform(0.5, 0.4, None, 0.0, 10.0)
         self.assertEqual(ds, 0.0)
         self.assertEqual(dr, 0.0)
 
@@ -136,6 +141,71 @@ class TestInteraction(unittest.TestCase):
         self.assertEqual(axis2, "ROTATE")
         self.assertEqual(ds2, 0.0)
         self.assertGreater(dr2, 0.0)
+
+    def test_anchor_transform_handles_slow_drag_and_diagonal_lift(self):
+        # Even 1px/frame slow vertical lift with diagonal arm drift (dx=24, dy_up=30) locks to SCALE
+        axis = None
+        new_scale, new_rot = 135.0, 215.0
+        for step in range(1, 31):
+            new_scale, new_rot, axis = compute_left_hand_anchor_transform(
+                total_dx=step * 0.8,
+                total_dy_up=step * 1.0,
+                start_scale=135.0,
+                start_rot=215.0,
+                active_axis=axis,
+            )
+        self.assertEqual(axis, "SCALE")
+        self.assertGreater(new_scale, 160.0)
+        self.assertEqual(new_rot, 215.0)
+
+        # Horizontal drag locks to ROTATE and snaps near wall cardinal (125°)
+        s_rot, r_rot, ax_rot = compute_left_hand_anchor_transform(
+            total_dx=-92.0, total_dy_up=12.0, start_scale=135.0, start_rot=215.0, active_axis=None
+        )
+        self.assertEqual(ax_rot, "ROTATE")
+        self.assertEqual(s_rot, 135.0)
+        self.assertEqual(r_rot, 125.0)
+
+    def test_left_hand_pinch_drag_release_and_clutching(self):
+        ctrl = StudioController(BASE_DIR, has_camera=False)
+        item = ctrl.scene_items[0]
+        orig_scale = item.scale
+
+        def make_hand(cx, cy, pinching=True):
+            lm = [(cx, cy + 50, 0.0)] * 21
+            lm[0] = (cx, cy + 60, 0.0)
+            lm[5] = (cx - 18, cy, 0.0)
+            lm[9] = (cx, cy - 5, 0.0)
+            lm[17] = (cx + 22, cy + 5, 0.0)
+            lm[4] = (cx - 6, cy - 25, 0.0)
+            # Pinching: dist=12px; Released: index finger bends/opens upward by 55px without moving palm!
+            lm[8] = (cx + 6, cy - 25, 0.0) if pinching else (cx + 35, cy - 80, 0.0)
+            return lm
+
+        # 1. Start pinch at y=420 and drag smoothly up to y=320 (100px lift)
+        for y in np.linspace(420, 320, 12):
+            ctrl.process_left_hand(make_hand(300, float(y), pinching=True), HandTracker)
+        self.assertTrue(ctrl.is_scaling_mode)
+        scaled_first = item.scale
+        self.assertGreater(scaled_first, orig_scale + 70.0)
+
+        # 2. Release pinch (finger tip jumps 55px, palm stays at y=320) -> zero scale jump!
+        ctrl.process_left_hand(make_hand(300, 320.0, pinching=False), HandTracker)
+        self.assertAlmostEqual(item.scale, scaled_first, places=3)
+        time.sleep(0.12)
+        ctrl.process_left_hand(make_hand(300, 320.0, pinching=False), HandTracker)
+        self.assertFalse(ctrl.is_scaling_mode)
+        self.assertAlmostEqual(item.scale, scaled_first, places=3)
+
+        # 3. Clutching: lower open hand back to y=430 -> scale must NOT shrink!
+        for y in (370.0, 410.0, 430.0):
+            ctrl.process_left_hand(make_hand(300, y, pinching=False), HandTracker)
+        self.assertAlmostEqual(item.scale, scaled_first, places=3)
+
+        # 4. Second pinch & lift from y=430 -> y=360 scales even higher from previous scale
+        for y in np.linspace(430, 360, 10):
+            ctrl.process_left_hand(make_hand(300, float(y), pinching=True), HandTracker)
+        self.assertGreater(item.scale, scaled_first + 40.0)
 
     def test_physics_updates_architectural_obstruction_flag(self):
         room = VirtualRoom()
@@ -256,6 +326,8 @@ class TestInteraction(unittest.TestCase):
             {"type": "ruler", "from": (640, 440), "to": (720, 440), "is_wall": True, "label": "Duvar: 40 cm"},
         ]
         ctrl.left_ctrl_pt = (320.0, 400.0)
+        ctrl.left_anchor_visual_pt = (320.0, 460.0)
+        ctrl.left_active_axis = "SCALE"
         ctrl.target_scale_item = ctrl.scene_items[0]
         ctrl.is_scaling_mode = True
         ctrl.render(display, display, display, None, (None, None), 60.0)
