@@ -15,9 +15,9 @@ from src.furniture import FurnitureItem, render_scene_items
 from src.gesture import DwellTimer
 from src.image_processing import detect_architectural_lines, draw_hough_edge_overlay, estimate_ambient_lighting
 from src.physics import (
+    compute_left_hand_anchor_transform,
     compute_smart_alignment,
     sort_scene_for_depth,
-    step_left_hand_transform,
     update_scene_physics,
 )
 from src.room import VirtualRoom
@@ -106,15 +106,17 @@ class StudioController:
         self.status_type = "INFO"
         self.status_timer = time.time()
 
-        # Sol el kontrolcü durumu
+        # Sol el kontrolcü durumu (Çimdik Basılı Tut-Sürükle + Çapa Kilidi)
         self.left_ctrl_pt = None
-        self.prev_left_pt = None
+        self.left_drive_pt = None
+        self.left_anchor_drive_pt = None
+        self.left_anchor_visual_pt = None
+        self.left_start_scale = 135.0
+        self.left_start_rot = 215.0
+        self.left_release_grace_since = 0.0
         self.was_left_pinching_prev = False
         self.left_locked_item = None
-        self.left_toggle_time = 0.0
-        self.left_transform_history = []
         self.left_active_axis = None
-        self.left_idle_since = 0.0
         self.is_scaling_mode = False
         self.scaling_cooldown_until = 0.0
         self.target_scale_item = None
@@ -575,37 +577,33 @@ class StudioController:
         self.set_status(f"ALINDI: {new_item.name} - Bırakmak için tıklayın/çimdik yapın (veya SPACE).", "HOLDING")
 
     # ------------------------------------------------------------------
-    # Sol El ile Bağımsız Boyutlandırma ve 360° Döndürme
+    # Sol El ile Bağımsız Boyutlandırma ve 360° Döndürme (Basılı Tut-Sürükle)
     # ------------------------------------------------------------------
-    def finish_left_hand_scaling(self, restore_secs=0.20):
+    def finish_left_hand_scaling(self):
         if not self.is_scaling_mode:
             return
         now_f = time.time()
-        if self.left_locked_item is not None and self.left_transform_history:
-            for hist_t, hist_scale, hist_rot in reversed(self.left_transform_history):
-                if now_f - hist_t >= restore_secs:
-                    self.left_locked_item.scale = hist_scale
-                    self.left_locked_item.rotation_y = hist_rot
-                    break
-            for cardinal in (35.0, 125.0, 215.0, 305.0):
-                diff = ((self.left_locked_item.rotation_y - cardinal + 180.0) % 360.0) - 180.0
-                if abs(diff) <= 6.0:
-                    self.left_locked_item.rotation_y = cardinal
-                    break
+        if self.left_locked_item is not None and self.left_locked_item in self.scene_items:
+            if self.left_active_axis == "ROTATE":
+                for cardinal in (35.0, 125.0, 215.0, 305.0):
+                    diff = ((self.left_locked_item.rotation_y - cardinal + 180.0) % 360.0) - 180.0
+                    if abs(diff) <= 5.5:
+                        self.left_locked_item.rotation_y = cardinal
+                        break
             deg_now = int(self.left_locked_item.rotation_y) % 360
             pct_now = int((self.left_locked_item.scale / 135.0) * 100)
             self.set_status(
-                f"SOL EL SABİTLENDİ: {self.left_locked_item.name} (Ölçek: %{pct_now}, Yön: {deg_now}°) - Seçim kaldırıldı.",
+                f"SOL EL SABİTLENDİ: {self.left_locked_item.name} (Ölçek: %{pct_now}, Yön: {deg_now}°) - Devam için tekrar çimdikleyin.",
                 "SUCCESS",
             )
 
         self.is_scaling_mode = False
         self.left_locked_item = None
         self.left_active_axis = None
-        self.left_idle_since = 0.0
-        self.prev_left_pt = None
-        self.left_transform_history.clear()
-        self.scaling_cooldown_until = now_f + 0.20
+        self.left_anchor_drive_pt = None
+        self.left_anchor_visual_pt = None
+        self.left_release_grace_since = 0.0
+        self.scaling_cooldown_until = now_f + 0.14
         if self.held_item is not None and self.cursor.get_pos() is not None:
             cpos = self.cursor.get_pos()
             eff_y = self.held_item.pos[1] - (self.held_item.elevation_px if (self.held_item.is_wall_item and not self.top_down_mode) else 0.0)
@@ -613,76 +611,113 @@ class StudioController:
             self.offset_y = eff_y - cpos[1]
 
     def process_left_hand(self, left_hand, tracker):
-        if left_hand is not None and not self.drawer.is_open and tracker is not None:
-            left_pinch, lx_raw, ly_raw, _ = tracker.get_pinch(
-                left_hand, threshold_px=38, adaptive=True, was_pinching=self.was_left_pinching_prev
-            )
-            left_pinch_clicked = left_pinch and not self.was_left_pinching_prev
-            self.was_left_pinching_prev = left_pinch
+        now_t = time.time()
+        if self.drawer.is_open or tracker is None:
+            if self.is_scaling_mode:
+                self.finish_left_hand_scaling()
+            self.was_left_pinching_prev = False
+            self.left_ctrl_pt = None
+            self.left_drive_pt = None
+            self.target_scale_item = self.active_menu_item
+            return
 
-            raw_lx, raw_ly = (left_hand[8][0], left_hand[8][1]) if not left_pinch else (lx_raw, ly_raw)
+        if left_hand is not None:
+            left_pinch, lx_raw, ly_raw, _ = tracker.get_pinch(
+                left_hand,
+                threshold_px=40,
+                adaptive=True,
+                was_pinching=(self.was_left_pinching_prev or self.is_scaling_mode),
+            )
+            raw_lx, raw_ly = (lx_raw, ly_raw) if left_pinch else (left_hand[8][0], left_hand[8][1])
+            palm_raw = tracker.get_stable_palm_anchor(left_hand) or (float(lx_raw), float(ly_raw))
 
             if self.left_ctrl_pt is None:
                 self.left_ctrl_pt = (float(raw_lx), float(raw_ly))
             else:
                 self.left_ctrl_pt = (
-                    0.28 * float(raw_lx) + 0.72 * self.left_ctrl_pt[0],
-                    0.28 * float(raw_ly) + 0.72 * self.left_ctrl_pt[1],
+                    0.42 * float(raw_lx) + 0.58 * self.left_ctrl_pt[0],
+                    0.42 * float(raw_ly) + 0.58 * self.left_ctrl_pt[1],
+                )
+
+            if self.left_drive_pt is None:
+                self.left_drive_pt = (float(palm_raw[0]), float(palm_raw[1]))
+            else:
+                self.left_drive_pt = (
+                    0.45 * float(palm_raw[0]) + 0.55 * self.left_drive_pt[0],
+                    0.45 * float(palm_raw[1]) + 0.55 * self.left_drive_pt[1],
                 )
 
             hovered_left_item = self._find_hit_item((int(self.left_ctrl_pt[0]), int(self.left_ctrl_pt[1])))
-            now_t = time.time()
 
-            if left_pinch_clicked and (now_t - self.left_toggle_time > 0.25):
-                self.left_toggle_time = now_t
-                if not self.is_scaling_mode:
-                    chosen = hovered_left_item or self.held_item or self.active_menu_item
-                    if chosen is not None and chosen in self.scene_items:
-                        if chosen.is_locked:
-                            self.set_status(f"KİLİTLİ: {chosen.name} boyut/yön kilitli (Menüden kilidi açabilirsiniz).", "WARNING")
-                        else:
-                            self.push_undo()
-                            self.left_locked_item = chosen
-                            self.active_menu_item = chosen
-                            self.is_scaling_mode = True
-                            self.prev_left_pt = self.left_ctrl_pt
-                            self.left_transform_history = [(now_t, chosen.scale, chosen.rotation_y)]
+            # 1. Çimdik yakalandığında sürükleme modunu başlat (Basılı Tut-Sürükle)
+            if left_pinch and not self.is_scaling_mode:
+                chosen = self.held_item or hovered_left_item or self.active_menu_item
+                if chosen is not None and chosen in self.scene_items:
+                    if chosen.is_locked:
+                        if not self.was_left_pinching_prev:
                             self.set_status(
-                                f"SOL EL SEÇİLDİ: {chosen.name} | Yukarı/Aşağı: Boyut, Sağ/Sol: Yön | Sabitlemek için 2. Çimdik",
-                                "HOLDING",
+                                f"KİLİTLİ: {chosen.name} boyut/yön kilitli (Menüden kilidi açabilirsiniz).", "WARNING"
                             )
-                else:
-                    self.finish_left_hand_scaling(restore_secs=0.20)
-
-            if self.is_scaling_mode and self.left_locked_item is not None and self.left_locked_item in self.scene_items:
-                if not left_pinch and (now_t - self.left_toggle_time > 0.18):
-                    if self.prev_left_pt is not None:
-                        dx = self.left_ctrl_pt[0] - self.prev_left_pt[0]
-                        dy_up = self.prev_left_pt[1] - self.left_ctrl_pt[1]
-                        ds, dr, self.left_active_axis, self.left_idle_since = step_left_hand_transform(
-                            dx, dy_up, self.left_active_axis, self.left_idle_since, now_t
+                    else:
+                        self.push_undo()
+                        self.left_locked_item = chosen
+                        self.active_menu_item = chosen
+                        self.is_scaling_mode = True
+                        self.left_anchor_drive_pt = self.left_drive_pt
+                        self.left_anchor_visual_pt = self.left_ctrl_pt
+                        self.left_start_scale = float(chosen.scale)
+                        self.left_start_rot = float(chosen.rotation_y)
+                        self.left_active_axis = None
+                        self.left_release_grace_since = 0.0
+                        self.set_status(
+                            f"SOL EL SÜRÜKLÜYOR: {chosen.name} | Yukarı/Aşağı: Boyut, Sağ/Sol: Yön (Bırakınca Sabitlenir)",
+                            "HOLDING",
                         )
-                        if ds != 0.0 or dr != 0.0:
-                            self.left_locked_item.update_transform(delta_scale=ds, delta_rot=dr)
-                        self.left_transform_history.append((now_t, self.left_locked_item.scale, self.left_locked_item.rotation_y))
-                        if len(self.left_transform_history) > 25:
-                            self.left_transform_history.pop(0)
-                self.prev_left_pt = self.left_ctrl_pt
-                self.target_scale_item = self.left_locked_item
-                self.current_mode = f"SOL EL AKTİF: {self.left_locked_item.name} (2. Çimdik = Sabitle)"
-            else:
-                self.is_scaling_mode = False
-                self.left_locked_item = None
-                self.target_scale_item = hovered_left_item or self.active_menu_item
-        else:
+
+            # 2. Çimdik basılı tutulduğu sürece başlangıç çapasına göre ölçek/yön güncelle
             if self.is_scaling_mode:
-                self.finish_left_hand_scaling(restore_secs=0.32)
-            self.was_left_pinching_prev = False
-            self.left_ctrl_pt = None
-            self.left_active_axis = None
-            self.left_idle_since = 0.0
-            self.prev_left_pt = None
-            self.target_scale_item = self.active_menu_item
+                if self.left_locked_item is None or self.left_locked_item not in self.scene_items:
+                    self.finish_left_hand_scaling()
+                elif left_pinch:
+                    self.left_release_grace_since = 0.0
+                    total_dx = self.left_drive_pt[0] - self.left_anchor_drive_pt[0]
+                    total_dy_up = self.left_anchor_drive_pt[1] - self.left_drive_pt[1]
+                    new_scale, new_rot, self.left_active_axis = compute_left_hand_anchor_transform(
+                        total_dx,
+                        total_dy_up,
+                        self.left_start_scale,
+                        self.left_start_rot,
+                        active_axis=self.left_active_axis,
+                    )
+                    self.left_locked_item.scale = new_scale
+                    self.left_locked_item.rotation_y = new_rot
+                    self.target_scale_item = self.left_locked_item
+                    self.current_mode = f"SOL EL AKTİF: {self.left_locked_item.name} (Bırakınca Sabitlenir)"
+                else:
+                    # Parmak açılırken avuç referansı dondurulur; 0.10 sn sonra temizce sabitlenir
+                    if self.left_release_grace_since == 0.0:
+                        self.left_release_grace_since = now_t
+                    elif now_t - self.left_release_grace_since >= 0.10:
+                        self.finish_left_hand_scaling()
+                    if self.is_scaling_mode and self.left_locked_item is not None:
+                        self.target_scale_item = self.left_locked_item
+            else:
+                self.target_scale_item = self.held_item or hovered_left_item or self.active_menu_item
+
+            self.was_left_pinching_prev = left_pinch
+        else:
+            # El kadraj kenarında 1-2 kare kaybolursa hemen kesme; devam ederse sabitle
+            if self.is_scaling_mode:
+                if self.left_release_grace_since == 0.0:
+                    self.left_release_grace_since = now_t
+                elif now_t - self.left_release_grace_since >= 0.16:
+                    self.finish_left_hand_scaling()
+            if not self.is_scaling_mode:
+                self.was_left_pinching_prev = False
+                self.left_ctrl_pt = None
+                self.left_drive_pt = None
+                self.left_active_axis = None
+                self.target_scale_item = self.active_menu_item
 
     # ------------------------------------------------------------------
     # Sağ El Hava Faresi / Fiziksel Fare İmleç Yönlendirme
@@ -883,7 +918,7 @@ class StudioController:
             self.was_pinching_prev = is_pinching
 
         if pinch_clicked and self.is_scaling_mode:
-            self.finish_left_hand_scaling(restore_secs=0.0)
+            self.finish_left_hand_scaling()
             is_scaling_active_or_cooldown = False
 
         if self.is_scaling_mode and self.held_item is not None and self.cursor_pos is not None:
@@ -1077,7 +1112,7 @@ class StudioController:
 
         if self.status_type in ("SUCCESS", "WARNING") and time.time() - self.status_timer > 3.5:
             msg = (
-                "SAĞ EL: İmleç/Tut/Taşı | SOL EL (Çimdik): Yukarı/Aşağı Boyut, Sağa/Sola 360° Yön"
+                "SAĞ EL: İmleç/Tut/Taşı | SOL EL (Çimdik Basılı Tut): Yukarı/Aşağı Boyut, Sağa/Sola 360° Yön"
                 if self.has_camera
                 else "FARE MODU: Sol Tık (Tut/Taşı), Sağ Tık (Menü), Tekerlek (Boyut), R (Döndür), D (Çekmece)"
             )
@@ -1139,6 +1174,7 @@ class StudioController:
                 rot_y=self.target_scale_item.rotation_y,
                 item_name=self.target_scale_item.name,
                 active_axis=self.left_active_axis,
+                anchor_pt=self.left_anchor_visual_pt,
             )
 
         UIOverlay.draw_hud(display_frame, fps, self.current_mode)
@@ -1266,7 +1302,7 @@ class StudioController:
             self.clone_and_hold(target_it, offset=(45, 25), cursor_pt=self.cursor_pos)
         elif key == 32:  # SPACE
             if self.is_scaling_mode:
-                self.finish_left_hand_scaling(restore_secs=0.20)
+                self.finish_left_hand_scaling()
             self.release_held_item(allow_trash=True, cursor_pt=self.cursor_pos)
         else:
             target_it = self.held_item if self.held_item is not None else self.active_menu_item
