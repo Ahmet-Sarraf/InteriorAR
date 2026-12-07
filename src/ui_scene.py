@@ -69,9 +69,9 @@ class SceneOverlay:
             put_text(frame, label, (mid_x - tw // 2, mid_y + 2), 0.33, col, 1)
 
     @staticmethod
-    def draw_architectural_zones(frame, room, scene_items, top_down_mode=False, ar_camera_mode=False):
+    def draw_architectural_zones(frame, room, scene_items):
         """Bir eşya kapı açılma alanını veya pencere önünü kapattığında zeminde uyarı bölgesini vurgular."""
-        if room is None or ar_camera_mode:
+        if room is None:
             return
         warnings = {getattr(it, "obstruction_warning", None) for it in scene_items}
         block_door = "KAPI ÖNÜ ENGELLİ!" in warnings
@@ -89,10 +89,10 @@ class SceneOverlay:
         zone_polys = []
         for z, label in zones:
             corners = [
-                room.room_uv_to_screen(z["u_min"], z["v_min"], top_down_mode=top_down_mode, w=w, h=h),
-                room.room_uv_to_screen(z["u_max"], z["v_min"], top_down_mode=top_down_mode, w=w, h=h),
-                room.room_uv_to_screen(z["u_max"], z["v_max"], top_down_mode=top_down_mode, w=w, h=h),
-                room.room_uv_to_screen(z["u_min"], z["v_max"], top_down_mode=top_down_mode, w=w, h=h),
+                room.room_uv_to_screen(z["u_min"], z["v_min"], w=w, h=h),
+                room.room_uv_to_screen(z["u_max"], z["v_min"], w=w, h=h),
+                room.room_uv_to_screen(z["u_max"], z["v_max"], w=w, h=h),
+                room.room_uv_to_screen(z["u_min"], z["v_max"], w=w, h=h),
             ]
             zone_polys.append((np.array(corners, dtype=np.int32), label))
 
@@ -124,7 +124,10 @@ class SceneOverlay:
         h, w = frame.shape[:2]
         sz = room.current_size
         area_m2 = round(float(sz["w_m"]) * float(sz["d_m"]), 1)
-        floor_items = [it for it in scene_items if not it.is_floor_item and not it.is_tabletop_item]
+        floor_items = [
+            it for it in scene_items
+            if not it.is_floor_item and not it.is_tabletop_item and not it.is_wall_item and not it.is_ceiling_item
+        ]
         # Oda boyutları ve eşya ölçeklerinden yaklaşık zemin doluluk oranını hesapla
         room_px_area = max(1.0, float(sz["w"]) * float(sz["d"]) * float(sz["scale"]) ** 2)
         occ_px_area = 0.0
