@@ -74,7 +74,7 @@ class TrashCan:
         else:
             cv2.line(frame, (ix - bw - 2, top_y), (ix + bw + 2, top_y), icon_col, 2, lineType=cv2.LINE_AA)
 
-        label = "BIRAKINCA SİLİNİR!" if is_hovered else "SİLMEK İÇİN BURAYA BIRAKIN (veya X)"
+        label = "BIRAKINCA SİLİNİR!" if is_hovered else "SİLMEK İÇİN BURAYA BIRAKIN"
         (_, th), _ = get_text_size(label, 0.40, 2 if is_hovered else 1)
         tx = ix + 20
         ty = cy + th // 2
