@@ -35,12 +35,6 @@ def _load_catalog_translations():
 EXACT_TURKISH_NAMES, TRANSLATIONS = _load_catalog_translations()
 
 
-def normalize_search_text(text):
-    """Türkçe karakterleri ASCII küçük harfe indirgeyerek esnek katalog araması sağlar."""
-    trans = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
-    return str(text).translate(trans).lower().strip()
-
-
 def format_turkish_name(raw_name):
     """Model kimliği için doğrudan Türkçe karşılığı döner veya camelCase kelimeleri çevirir."""
     if raw_name in EXACT_TURKISH_NAMES:
@@ -159,22 +153,11 @@ class AssetCatalog:
                 "scale": determine_scale(asset_id)
             })
 
-    def get_items(self, category="TÜMÜ", query=""):
-        """Kategori ve isteğe bağlı Türkçe uyumlu arama sorgusuna göre eşyaları filtreler."""
+    def get_items(self, category="TÜMÜ"):
+        """Seçili kategoriye göre mobilyaları filtreler."""
         if not category or category in ("TÜMÜ", "TUMU"):
-            items = self.all_items
-        else:
-            items = [it for it in self.all_items if it["category"] == category]
-
-        q_norm = normalize_search_text(query)
-        if not q_norm:
-            return items
-
-        tokens = q_norm.split()
-        return [
-            it for it in items
-            if all(tok in normalize_search_text(f"{it['name']} {it['id']} {it['category']}") for tok in tokens)
-        ]
+            return self.all_items
+        return [it for it in self.all_items if it["category"] == category]
 
     def get_thumbnail(self, item, size=(58, 58)):
         """Alfa kanallı, boyutlandırılmış ve önbellekli 2B küçük resmi döner."""
