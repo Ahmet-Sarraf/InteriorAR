@@ -28,8 +28,7 @@ def draw_isometric_studio(room, w, h):
     cv2.drawMarker(canvas, tuple(p_anchor), (0, 220, 255), cv2.MARKER_CROSS, 18, 1, cv2.LINE_AA)
 
     # Architectural stamp watermark
-    corner_idx = room.view_angle_idx + 1
-    stamp = f"3B SANAL ODA (Açı {corner_idx}/4): {size_info['name']}  |  {floor_info['name']}  |  {wall_info['name']}"
+    stamp = f"3B SANAL STÜDYO: {size_info['name']}"
     put_text(canvas, stamp, (24, h - 18), 0.40, (140, 150, 168), 1)
 
     return canvas
