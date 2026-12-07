@@ -48,7 +48,7 @@ class TestFurniture(unittest.TestCase):
         clock.custom_color = (45, 45, 215)
 
         data = clock.to_dict()
-        restored = FurnitureItem.from_dict(data, MODELS_DIR, top_down_mode=False)
+        restored = FurnitureItem.from_dict(data, MODELS_DIR)
         self.assertTrue(restored.is_wall_item)
         self.assertAlmostEqual(restored.elevation_px, 128.5, places=3)
         self.assertTrue(restored.is_locked)
@@ -59,22 +59,17 @@ class TestFurniture(unittest.TestCase):
         self.assertAlmostEqual(cloned.elevation_px, 128.5, places=3)
         self.assertEqual(cloned.custom_color, (45, 45, 215))
 
-    def test_render_3d_and_2d(self):
+    def test_render_3d(self):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         clock = FurnitureItem("Duvar Saati", os.path.join(MODELS_DIR, "wallClock.obj"), initial_pos=(640, 420), initial_scale=80.0)
         clock.elevation_px = 90.0
-        clock.render(frame, top_down_mode=False)
+        clock.render(frame)
         self.assertGreater(int(frame.sum()), 0)
         x1, y1, x2, y2 = clock.bounding_box
         self.assertGreater(x2, x1)
         self.assertGreater(y2, y1)
 
-        frame_2d = np.zeros((720, 1280, 3), dtype=np.uint8)
-        clock.rotation_x = 89.0
-        clock.render(frame_2d, top_down_mode=True)
-        self.assertGreater(int(frame_2d.sum()), 0)
-
-    def test_batch_scene_render_z_occlusion_and_2d(self):
+    def test_batch_scene_render_z_occlusion(self):
         room = VirtualRoom()
         canvas = room.get_studio_canvas(1280, 720).copy()
         rug = FurnitureItem("Halı", os.path.join(MODELS_DIR, "rugRectangle.obj"), initial_pos=(640, 485), initial_scale=200.0)
@@ -85,30 +80,22 @@ class TestFurniture(unittest.TestCase):
         fan = FurnitureItem("Tavan", os.path.join(MODELS_DIR, "ceilingFan.obj"), initial_pos=(640, 380), initial_scale=110.0)
 
         items = [rug, desk, chair, laptop, fan]
-        render_scene_items(canvas, items, top_down_mode=False, room_yaw=room.camera_yaw, room=room)
+        render_scene_items(canvas, items, room=room)
         for it in items:
             x1, y1, x2, y2 = it.bounding_box
             self.assertGreater(x2, x1)
             self.assertGreater(y2, y1)
 
-        # Also verify 2D top-down batch path
-        bp = room.get_blueprint_canvas(1280, 720).copy()
-        for it in items:
-            it.rotation_x = 89.0
-        render_scene_items(bp, items, top_down_mode=True, room_yaw=room.camera_yaw, room=room)
-        self.assertGreater(int(bp.sum()), 0)
-
     def test_no_shadows_drawn_outside_mesh_bounds(self):
         bright = np.full((720, 1280, 3), 240, dtype=np.uint8)
         chair = FurnitureItem("Berjer", os.path.join(MODELS_DIR, "chairModernCushion.obj"), initial_pos=(640, 440), initial_scale=135.0)
-        chair.render(bright, top_down_mode=False, draw_badges=False)
+        chair.render(bright, draw_badges=False)
         x1, y1, x2, y2 = chair.bounding_box
-        # Pixels below the chair's bottom edge must remain untouched (no cast shadow)
         self.assertTrue(np.all(bright[y2 + 2:y2 + 16, x1:x2] == 240))
 
         clock = FurnitureItem("Duvar Saati", os.path.join(MODELS_DIR, "wallClock.obj"), initial_pos=(500, 300), initial_scale=80.0)
         clock.elevation_px = 90.0
-        render_scene_items(bright, [clock], top_down_mode=False)
+        render_scene_items(bright, [clock])
         cx1, cy1, cx2, cy2 = clock.bounding_box
         self.assertTrue(np.all(bright[cy2 + 2:cy2 + 16, cx1:cx2] == 240))
 
