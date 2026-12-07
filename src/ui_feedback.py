@@ -6,7 +6,7 @@ from src.text_renderer import put_text, get_text_size
 
 class FeedbackOverlay:
     @classmethod
-    def draw_hud(cls, frame, fps, mode_text, instructions=None):
+    def draw_hud(cls, frame, fps, mode_text):
         """Yarı saydam cam görünümlü üst durum çubuğunu ve FPS sayacını çizer."""
         h, w = frame.shape[:2]
 
@@ -62,7 +62,7 @@ class FeedbackOverlay:
         pip_small = cv2.resize(camera_feed, (pw, ph))
         frame[y:y+ph, x:x+pw] = pip_small
         cv2.rectangle(frame, (x, y), (x + pw, y + ph), (0, 255, 180) if clahe_active else (0, 215, 255), 1, cv2.LINE_AA)
-        lbl = "KAMERA + CLAHE (E)" if clahe_active else "CANLI KAMERA (V: Gizle)"
+        lbl = "KAMERA + CLAHE" if clahe_active else "CANLI KAMERA"
         put_text(frame, lbl, (x + 8, y + 16), 0.33, (0, 255, 180) if clahe_active else (0, 215, 255), 1)
 
     @classmethod
