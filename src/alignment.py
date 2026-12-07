@@ -4,10 +4,6 @@ import math
 import numpy as np
 
 # 3B stüdyo uzayındaki 4 dik (ortogonal) oda duvarı açısı:
-# 215° (Sırtı sol duvara / Sağ duvara paralel)
-# 125° (Sol duvara paralel / Sırtı sağ duvara)
-# 305° (Sol duvara ters paralel / Sağ duvara dönük)
-#  35° (Sol duvara dönük / Sağ duvara ters paralel)
 ROOM_WALL_ANGLES = (35.0, 125.0, 215.0, 305.0)
 
 
@@ -46,31 +42,21 @@ def get_item_wall_margins_uv(item, room):
     return margin_u, margin_v
 
 
-
-def compute_smart_alignment(
-    raw_x, raw_y, held_item, scene_items, w, h, top_down_mode=False, room=None, ar_camera_mode=False
-):
+def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, room=None):
     """
     Yakındaki eşyalara göre mıknatıslı hizalama lazerlerini hesaplar ve
     duvara yaklaşan eşyaları en yakın duvar açısına otomatik düzeltir.
     """
-    pitch_deg = room.ar_pitch if (ar_camera_mode and room is not None) else 16.0
-    ground_off = (
-        held_item.get_ground_offset_y(top_down_mode=top_down_mode, pitch_deg=pitch_deg)
-        if held_item is not None else 0.0
-    )
+    ground_off = held_item.get_ground_offset_y(pitch_deg=16.0) if held_item is not None else 0.0
 
-    view = dict(top_down_mode=top_down_mode, w=w, h=h, ar_camera_mode=ar_camera_mode)
-    mounted = _align_wall_item(raw_x, raw_y, held_item, room, ground_off, view)
+    mounted = _align_wall_item(raw_x, raw_y, held_item, room, ground_off, w, h)
     if mounted is not None:
         return mounted
 
     margin_u, margin_v = get_item_wall_margins_uv(held_item, room)
     if room is not None:
         raw_x, raw_y = room.clamp_position(
-            raw_x, raw_y, top_down_mode=top_down_mode, w=w, h=h,
-            ground_offset_y=ground_off, margin_u=margin_u, margin_v=margin_v,
-            ar_camera_mode=ar_camera_mode,
+            raw_x, raw_y, w=w, h=h, ground_offset_y=ground_off, margin_u=margin_u, margin_v=margin_v
         )
 
     snap_thresh = 6.0
@@ -80,27 +66,24 @@ def compute_smart_alignment(
     guides = []
     if room is not None and held_item is not None and not held_item.is_floor_item:
         snapped_x, snapped_y, u, v, margin_u, margin_v = _snap_to_room_walls(
-            snapped_x, snapped_y, held_item, room, ground_off, margin_u, margin_v, guides, view
+            snapped_x, snapped_y, held_item, room, ground_off, margin_u, margin_v, guides, w, h
         )
-        _add_distance_guides(room, u, v, margin_u, margin_v, held_item, scene_items, pitch_deg, guides, view)
+        _add_distance_guides(room, u, v, margin_u, margin_v, held_item, scene_items, guides, w, h)
 
     return _snap_to_room_center(
-        snapped_x, snapped_y, snap_target_x, snap_target_y, snap_thresh, guides, room, view
+        snapped_x, snapped_y, snap_target_x, snap_target_y, snap_thresh, guides, room, w, h
     )
 
 
-def _align_wall_item(raw_x, raw_y, held_item, room, ground_off, view):
+def _align_wall_item(raw_x, raw_y, held_item, room, ground_off, w, h):
     if (
         held_item is not None
         and room is not None
-        and not view["top_down_mode"]
         and not held_item.is_floor_item
         and not held_item.is_ceiling_item
     ):
         if held_item.is_tabletop_item and not held_item._default_wall_item:
-            u_raw, v_raw = room.screen_to_room_uv(
-                raw_x, raw_y + ground_off, **view
-            )
+            u_raw, v_raw = room.screen_to_room_uv(raw_x, raw_y + ground_off, w=w, h=h)
             bx, bz = room.get_back_wall_signs()
             wall_push = max(-bx * u_raw, -bz * v_raw)
             if wall_push > 0.56:
@@ -118,7 +101,7 @@ def _align_wall_item(raw_x, raw_y, held_item, room, ground_off, view):
                 ground_offset_y=ground_off,
                 item_scale=held_item.scale,
                 item_dims=dims,
-                w=view["w"], h=view["h"], ar_camera_mode=view["ar_camera_mode"],
+                w=w, h=h,
             )
             held_item.elevation_px = elev
             held_item.rotation_y = w_rot
@@ -127,9 +110,10 @@ def _align_wall_item(raw_x, raw_y, held_item, room, ground_off, view):
                 "from": g1,
                 "to": g2,
                 "is_center": True,
-                "label": f"{w_lbl} | Yükseklik: {h_cm} cm"
+                "label": f"{w_lbl} | Yükseklik: {h_cm} cm",
             }]
             return wx, wy, guides
+    return None
 
 
 def _snap_to_neighbors(raw_x, raw_y, held_item, scene_items, snap_thresh):
@@ -160,10 +144,8 @@ def _snap_to_neighbors(raw_x, raw_y, held_item, scene_items, snap_thresh):
     return snapped_x, snapped_y, snap_target_x, snap_target_y
 
 
-def _snap_to_room_walls(snapped_x, snapped_y, held_item, room, ground_off, margin_u, margin_v, guides, view):
-    u, v = room.screen_to_room_uv(
-        snapped_x, snapped_y + ground_off, **view
-    )
+def _snap_to_room_walls(snapped_x, snapped_y, held_item, room, ground_off, margin_u, margin_v, guides, w, h):
+    u, v = room.screen_to_room_uv(snapped_x, snapped_y + ground_off, w=w, h=h)
     wall_v_lim = 0.49 - margin_v
     wall_u_lim = 0.49 - margin_u
 
@@ -182,36 +164,34 @@ def _snap_to_room_walls(snapped_x, snapped_y, held_item, room, ground_off, margi
 
         margin_u, margin_v = get_item_wall_margins_uv(held_item, room)
         snapped_x, snapped_y = room.clamp_position(
-            snapped_x, snapped_y, ground_offset_y=ground_off, margin_u=margin_u, margin_v=margin_v, **view,
+            snapped_x, snapped_y, w=w, h=h, ground_offset_y=ground_off, margin_u=margin_u, margin_v=margin_v
         )
-        u, v = room.screen_to_room_uv(
-            snapped_x, snapped_y + ground_off, **view
-        )
+        u, v = room.screen_to_room_uv(snapped_x, snapped_y + ground_off, w=w, h=h)
 
         if near_v_neg or near_v_pos:
             orient_lbl = "YATAY" if int(round(target_rot)) in (125, 305) else "DİKEY"
             w_lbl = "PENCERE DUVARI" if near_v_neg else "ÖN DUVAR"
-            p1 = room.room_uv_to_screen(-0.44, v, **view)
-            p2 = room.room_uv_to_screen(0.44, v, **view)
+            p1 = room.room_uv_to_screen(-0.44, v, w=w, h=h)
+            p2 = room.room_uv_to_screen(0.44, v, w=w, h=h)
             guides.append({
                 "type": "wall_3d", "from": p1, "to": p2, "is_center": True,
-                "label": f"{w_lbl} ({orient_lbl} HİZALI)"
+                "label": f"{w_lbl} ({orient_lbl} HİZALI)",
             })
 
         if near_u_pos or near_u_neg:
             orient_lbl = "YATAY" if int(round(target_rot)) in (35, 215) else "DİKEY"
             w_lbl = "KAPI DUVARI" if near_u_pos else "YAN DUVAR"
-            p1 = room.room_uv_to_screen(u, -0.44, **view)
-            p2 = room.room_uv_to_screen(u, 0.44, **view)
+            p1 = room.room_uv_to_screen(u, -0.44, w=w, h=h)
+            p2 = room.room_uv_to_screen(u, 0.44, w=w, h=h)
             guides.append({
                 "type": "wall_3d", "from": p1, "to": p2, "is_center": True,
-                "label": f"{w_lbl} ({orient_lbl} HİZALI)"
+                "label": f"{w_lbl} ({orient_lbl} HİZALI)",
             })
     return snapped_x, snapped_y, u, v, margin_u, margin_v
 
 
-def _add_distance_guides(room, u, v, margin_u, margin_v, held_item, scene_items, pitch_deg, guides, view):
-    g_pt = room.room_uv_to_screen(u, v, **view)
+def _add_distance_guides(room, u, v, margin_u, margin_v, held_item, scene_items, guides, w, h):
+    g_pt = room.room_uv_to_screen(u, v, w=w, h=h)
     dists = room.get_nearest_wall_distances_cm(u, v, margin_u=margin_u, margin_v=margin_v)
     wall_candidates = [
         (dists["u_neg_cm"], (-0.49, v)),
@@ -221,10 +201,10 @@ def _add_distance_guides(room, u, v, margin_u, margin_v, held_item, scene_items,
     ]
     min_w_cm, (wu, wv) = min(wall_candidates, key=lambda x: x[0])
     if 4 <= min_w_cm <= 190:
-        w_pt = room.room_uv_to_screen(wu, wv, **view)
+        w_pt = room.room_uv_to_screen(wu, wv, w=w, h=h)
         guides.append({
             "type": "ruler", "from": g_pt, "to": w_pt, "is_wall": True,
-            "label": f"Duvar: {min_w_cm} cm"
+            "label": f"Duvar: {min_w_cm} cm",
         })
 
     sz = room.current_size
@@ -233,29 +213,25 @@ def _add_distance_guides(room, u, v, margin_u, margin_v, held_item, scene_items,
     for other in scene_items:
         if other is held_item or other.is_floor_item or other.is_tabletop_item:
             continue
-        o_off = other.get_ground_offset_y(top_down_mode=view["top_down_mode"], pitch_deg=pitch_deg)
-        ou, ov = room.screen_to_room_uv(
-            other.pos[0], other.pos[1] + o_off, **view
-        )
+        o_off = other.get_ground_offset_y(pitch_deg=16.0)
+        ou, ov = room.screen_to_room_uv(other.pos[0], other.pos[1] + o_off, w=w, h=h)
         du_cm = (u - ou) * float(sz["w_m"]) * 100.0
         dv_cm = (v - ov) * float(sz["d_m"]) * 100.0
         dist_cm = int(round(math.hypot(du_cm, dv_cm)))
         if 10 <= dist_cm < best_nb_cm:
             best_nb_cm = dist_cm
-            best_nb = room.room_uv_to_screen(ou, ov, **view)
+            best_nb = room.room_uv_to_screen(ou, ov, w=w, h=h)
     if best_nb is not None:
         guides.append({
             "type": "ruler", "from": g_pt, "to": best_nb, "is_wall": False,
-            "label": f"{best_nb_cm} cm"
+            "label": f"{best_nb_cm} cm",
         })
 
 
-def _snap_to_room_center(snapped_x, snapped_y, snap_target_x, snap_target_y, snap_thresh, guides, room, view):
-    center_x, center_y = float(view["w"] // 2), float(int(view["h"] * 0.68))
+def _snap_to_room_center(snapped_x, snapped_y, snap_target_x, snap_target_y, snap_thresh, guides, room, w, h):
+    center_x, center_y = float(w // 2), float(int(h * 0.68))
     if room is not None:
-        center_x, center_y = room.room_uv_to_screen(
-            0.0, 0.0, **view
-        )
+        center_x, center_y = room.room_uv_to_screen(0.0, 0.0, w=w, h=h)
 
     if snap_target_x is None and abs(snapped_x - center_x) <= snap_thresh and abs(snapped_y - center_y) <= 180.0:
         snapped_x = center_x
@@ -269,14 +245,14 @@ def _snap_to_room_center(snapped_x, snapped_y, snap_target_x, snap_target_y, sna
         tx, ty, lbl, is_c = snap_target_x
         guides.append({
             "type": "vertical", "coord": tx, "from": (tx, ty), "to": (snapped_x, snapped_y),
-            "is_center": is_c, "label": lbl
+            "is_center": is_c, "label": lbl,
         })
 
     if snap_target_y is not None:
         tx, ty, lbl, is_c = snap_target_y
         guides.append({
             "type": "horizontal", "coord": ty, "from": (tx, ty), "to": (snapped_x, snapped_y),
-            "is_center": is_c, "label": lbl
+            "is_center": is_c, "label": lbl,
         })
 
     return snapped_x, snapped_y, guides
