@@ -1,4 +1,4 @@
-"""Çekmece tutamağı, katalog kontrolleri ve kart çizimi."""
+"""Çekmece tutamağı, katalog kontrolleri, sol/sağ boş kaydırma bölgeleri ve kart çizimi."""
 
 import cv2
 import numpy as np
@@ -6,9 +6,10 @@ from src.catalog import AssetCatalog
 from src.draw_utils import blend_rect
 from src.text_renderer import put_text, get_text_size
 
+
 class DrawerRender:
     def draw(self, frame, cursor_pos=None):
-        """Çekmece gövdesini, kategori çiplerini, arama kutusunu, sayfalama butonlarını ve kartları çizer."""
+        """Çekmece gövdesini, kategori çiplerini, orta kart alanını ve sol/sağ kaydırma bölgelerini çizer."""
         target_h = float(self.max_height) if self.is_open else 0.0
         self.current_height = 0.82 * self.current_height + 0.18 * target_h
 
@@ -21,7 +22,8 @@ class DrawerRender:
         cv2.line(frame, (0, drawer_top), (self.w, drawer_top), (0, 215, 255), 2, cv2.LINE_AA)
         self._draw_catalog_controls(frame, cursor_pos, drawer_top)
         self._draw_cards(frame, cursor_pos, drawer_top)
-        self._draw_scroll_indicators(frame, drawer_top)
+        self._draw_side_scroll_zones(frame, cursor_pos, drawer_top)
+        self._draw_scrollbar(frame)
 
     def _draw_tab(self, frame, cursor_pos):
         tab_w = 285
@@ -37,7 +39,7 @@ class DrawerRender:
         cv2.rectangle(frame, (tab_x, tab_y), (tab_x + tab_w, tab_y + tab_h), tab_border, 1, cv2.LINE_AA)
 
         count_text = f" ({len(self.filtered_items)} Eşya)"
-        tab_text = " [ v ÇEKMECEYİ KAPAT (D) ] " if self.is_open else f" [ ^ MOBİLYA ÇEKMECESİ{count_text} ] "
+        tab_text = " [ v ÇEKMECEYİ KAPAT ] " if self.is_open else f" [ ^ MOBİLYA ÇEKMECESİ{count_text} ] "
         text_col = (0, 230, 255) if tab_hovered else (200, 205, 215)
         put_text(frame, tab_text, (tab_x + 12, tab_y + 19), 0.40, text_col, 1)
 
@@ -46,11 +48,8 @@ class DrawerRender:
         chip_h = 24
         self.category_chips = []
         self.nav_buttons = []
-        self.search_box_bbox = None
-        self.clear_btn_bbox = None
-        curr_chip_x = self._draw_categories(frame, cursor_pos, chip_y, chip_h)
+        self._draw_categories(frame, cursor_pos, chip_y, chip_h)
         nav_start_x = self.w - 222
-        self._draw_search(frame, cursor_pos, chip_y, chip_h, curr_chip_x + 6, nav_start_x)
         self._draw_pagination(frame, cursor_pos, chip_y, chip_h, nav_start_x)
 
     def _draw_categories(self, frame, cursor_pos, chip_y, chip_h):
@@ -79,45 +78,17 @@ class DrawerRender:
 
             self.category_chips.append({
                 "name": cat,
-                "bbox": (curr_chip_x, chip_y, curr_chip_x + chip_w, chip_y + chip_h)
+                "bbox": (curr_chip_x, chip_y, curr_chip_x + chip_w, chip_y + chip_h),
             })
             curr_chip_x += chip_w + 5
         return curr_chip_x
 
-    def _draw_search(self, frame, cursor_pos, chip_y, chip_h, search_x, nav_start_x):
-        search_w = min(215, nav_start_x - search_x - 10)
-        if search_w >= 85:
-            is_search_hov = False
-            if cursor_pos:
-                cx, cy = cursor_pos
-                is_search_hov = (search_x <= cx <= search_x + search_w and chip_y <= cy <= chip_y + chip_h)
-            s_bg = (28, 42, 56) if self.search_active else ((32, 38, 48) if is_search_hov else (20, 22, 28))
-            s_bdr = (0, 255, 200) if self.search_active else ((0, 220, 255) if is_search_hov else (70, 80, 96))
-            cv2.rectangle(frame, (search_x, chip_y), (search_x + search_w, chip_y + chip_h), s_bg, -1)
-            cv2.rectangle(frame, (search_x, chip_y), (search_x + search_w, chip_y + chip_h), s_bdr, 1, cv2.LINE_AA)
-            if self.search_query:
-                s_lbl = f"Ara: {self.search_query}" + ("|" if self.search_active else "")
-                s_col = (240, 255, 255)
-            elif self.search_active:
-                s_lbl = "Yazın... (Enter: Bitir)"
-                s_col = (0, 255, 200)
-            else:
-                s_lbl = "Ara (/) ..."
-                s_col = (145, 155, 175)
-            put_text(frame, s_lbl, (search_x + 8, chip_y + 17), 0.34, s_col, 1)
-            self.search_box_bbox = (search_x, chip_y, search_x + search_w, chip_y + chip_h)
-
-            if self.search_query:
-                cl_x1 = search_x + search_w - 22
-                cl_x2 = search_x + search_w - 2
-                cv2.rectangle(frame, (cl_x1, chip_y + 2), (cl_x2, chip_y + chip_h - 2), (45, 35, 55), -1)
-                put_text(frame, "X", (cl_x1 + 6, chip_y + 16), 0.33, (255, 150, 150), 1)
-                self.clear_btn_bbox = (cl_x1, chip_y + 2, cl_x2, chip_y + chip_h - 2)
-
     def _draw_pagination(self, frame, cursor_pos, chip_y, chip_h, nav_start_x):
+        vx1, vx2 = self._viewport_bounds()
+        viewport_w = max(1.0, float(vx2 - vx1))
         max_scr = self._max_scroll()
-        total_pages = max(1, int(np.ceil((max_scr + self.w) / float(self.w))))
-        curr_page = min(total_pages, int(round(self.scroll_x / max(1.0, float(self.w) * 0.75))) + 1)
+        total_pages = max(1, int(np.ceil((max_scr + viewport_w) / viewport_w)))
+        curr_page = min(total_pages, int(round(self.scroll_x / max(1.0, viewport_w * 0.85))) + 1)
 
         nav_specs = [
             ("PAGE_PREV", "<< Önceki"),
@@ -138,7 +109,7 @@ class DrawerRender:
             put_text(frame, lbl, (nav_x + 8, chip_y + 17), 0.36, (0, 235, 255) if is_hov else (210, 215, 225), 1)
             self.nav_buttons.append({
                 "action": action_id,
-                "bbox": (nav_x, chip_y, nav_x + bw, chip_y + chip_h)
+                "bbox": (nav_x, chip_y, nav_x + bw, chip_y + chip_h),
             })
             nav_x += bw + 8
 
@@ -146,17 +117,16 @@ class DrawerRender:
         put_text(frame, page_lbl, (nav_x + 2, chip_y + 17), 0.35, (150, 165, 185), 1)
 
     def _draw_cards(self, frame, cursor_pos, drawer_top):
+        vx1, vx2 = self._viewport_bounds()
         card_y = drawer_top + 42
-        if not self.filtered_items:
-            empty_msg = f"'{self.search_query}' aramasıyla eşleşen eşya bulunamadı."
-            (tw, _), _ = get_text_size(empty_msg, 0.44, 1)
-            put_text(frame, empty_msg, ((self.w - tw) // 2, card_y + 68), 0.44, (170, 180, 200), 1)
-        for i, item in enumerate(self.filtered_items):
-            card_x = int(self.padding_x + i * (self.card_w + self.card_gap) - self.scroll_x)
+        in_viewport = cursor_pos is not None and (vx1 < cursor_pos[0] < vx2)
+        eff_cursor = cursor_pos if in_viewport else None
 
-            if card_x + self.card_w < -20 or card_x > self.w + 20:
+        for i, item in enumerate(self.filtered_items):
+            card_x = int(vx1 + self.card_inner_pad + i * (self.card_w + self.card_gap) - self.scroll_x)
+            if card_x + self.card_w < vx1 - 4 or card_x > vx2 + 4:
                 continue
-            self._draw_card(frame, cursor_pos, card_x, card_y, item)
+            self._draw_card(frame, eff_cursor, card_x, card_y, item)
 
     def _draw_card(self, frame, cursor_pos, card_x, card_y, item):
         is_card_hovered = False
@@ -183,11 +153,11 @@ class DrawerRender:
                 if icon.shape[2] == 4:
                     alpha = icon[:, :, 3] / 255.0
                     for c in range(3):
-                        frame[iy:iy+ih, ix:ix+iw, c] = (
-                            alpha * icon[:, :, c] + (1.0 - alpha) * frame[iy:iy+ih, ix:ix+iw, c]
+                        frame[iy:iy + ih, ix:ix + iw, c] = (
+                            alpha * icon[:, :, c] + (1.0 - alpha) * frame[iy:iy + ih, ix:ix + iw, c]
                         )
                 else:
-                    frame[iy:iy+ih, ix:ix+iw] = icon[:, :, :3]
+                    frame[iy:iy + ih, ix:ix + iw] = icon[:, :, :3]
 
     def _draw_card_name(self, frame, card_x, card_y, item):
         name_words = item["name"].split()
@@ -202,9 +172,76 @@ class DrawerRender:
             put_text(frame, line1, (card_x + 6, card_y + self.card_h - 23), 0.33, (235, 235, 245), 1)
             put_text(frame, line2, (card_x + 6, card_y + self.card_h - 8), 0.32, (195, 205, 220), 1)
 
-    def _draw_scroll_indicators(self, frame, drawer_top):
+    def _draw_side_scroll_zones(self, frame, cursor_pos, drawer_top):
+        """Sol ve sağda kartlardan arındırılmış boş kaydırma bölgelerini çizer (kart taşmalarını da temiz maskeler)."""
+        vx1, vx2 = self._viewport_bounds()
+        zy1 = drawer_top + 38
+        zy2 = self.h - 2
+        if zy2 <= zy1 + 10:
+            return
+
         max_scr = self._max_scroll()
-        if self.scroll_x > 10:
-            put_text(frame, "<", (10, drawer_top + 105), 0.75, (0, 220, 255), 2)
-        if self.scroll_x < max_scr - 10:
-            put_text(frame, ">", (self.w - 24, drawer_top + 105), 0.75, (0, 220, 255), 2)
+        can_left = self.scroll_x > 2.0
+        can_right = self.scroll_x < max_scr - 2.0
+        hov_dir = self.get_scroll_zone_dir(cursor_pos)
+
+        zones = [
+            (0, vx1, -1, can_left, "<<", "SOLA KAYDIR"),
+            (vx2, self.w, 1, can_right, ">>", "SAĞA KAYDIR"),
+        ]
+        mid_y = (zy1 + zy2) // 2
+
+        for x1, x2, z_dir, can_move, arrow, sub_lbl in zones:
+            # Kart taşmalarını temiz kapatmak için önce opak taban, ardından kenar vurgusu çiz
+            cv2.rectangle(frame, (x1, zy1), (x2, zy2), (16, 18, 24), -1)
+            is_active = (hov_dir == z_dir) and can_move
+            pad = 8
+            bx1, by1 = x1 + pad, zy1 + 4
+            bx2, by2 = x2 - pad, zy2 - 14
+
+            if is_active:
+                box_bg = (22, 64, 74)
+                bdr_col = (0, 255, 200)
+                txt_col = (0, 255, 210)
+            elif can_move:
+                box_bg = (22, 26, 35)
+                bdr_col = (60, 74, 92)
+                txt_col = (155, 195, 215)
+            else:
+                box_bg = (19, 21, 28)
+                bdr_col = (40, 44, 54)
+                txt_col = (75, 82, 95)
+
+            cv2.rectangle(frame, (bx1, by1), (bx2, by2), box_bg, -1)
+            cv2.rectangle(frame, (bx1, by1), (bx2, by2), bdr_col, 2 if is_active else 1, cv2.LINE_AA)
+
+            cx_box = (bx1 + bx2) // 2
+            (aw, _), _ = get_text_size(arrow, 0.72, 2)
+            put_text(frame, arrow, (cx_box - aw // 2, mid_y - 2), 0.72, txt_col, 2)
+            (sw, _), _ = get_text_size(sub_lbl, 0.28, 1)
+            put_text(frame, sub_lbl, (cx_box - sw // 2, mid_y + 22), 0.28, txt_col, 1)
+
+    def _draw_scrollbar(self, frame):
+        vx1, vx2 = self._viewport_bounds()
+        max_scr = self._max_scroll()
+        track_x1 = vx1 + self.card_inner_pad
+        track_x2 = vx2 - self.card_inner_pad
+        track_y1 = self.h - 14
+        track_y2 = self.h - 6
+        track_w = max(1, track_x2 - track_x1)
+
+        cv2.rectangle(frame, (track_x1, track_y1), (track_x2, track_y2), (34, 38, 48), -1)
+        cv2.rectangle(frame, (track_x1, track_y1), (track_x2, track_y2), (62, 70, 86), 1, cv2.LINE_AA)
+
+        if max_scr <= 1.0:
+            thumb_x1, thumb_x2 = track_x1, track_x2
+        else:
+            viewport_w = float(vx2 - vx1)
+            total_w = max_scr + viewport_w
+            thumb_w = max(48, int(track_w * (viewport_w / total_w)))
+            ratio = max(0.0, min(1.0, self.scroll_x / max_scr))
+            thumb_x1 = track_x1 + int(ratio * (track_w - thumb_w))
+            thumb_x2 = thumb_x1 + thumb_w
+
+        thumb_col = (0, 255, 190) if self.edge_scroll_dir != 0 else (0, 190, 235)
+        cv2.rectangle(frame, (thumb_x1, track_y1), (thumb_x2, track_y2), thumb_col, -1)
