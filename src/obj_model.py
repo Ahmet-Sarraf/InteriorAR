@@ -28,7 +28,7 @@ class OBJModel:
 
         base_dir = os.path.dirname(obj_path)
 
-        with open(obj_path, 'r') as f:
+        with open(obj_path, 'r', encoding='utf-8', errors='ignore') as f:
             for line in f:
                 line = line.strip()
                 if not line or line.startswith('#'):
@@ -58,7 +58,7 @@ class OBJModel:
         if not os.path.exists(mtl_path):
             return
         curr_mat = None
-        with open(mtl_path, 'r') as f:
+        with open(mtl_path, 'r', encoding='utf-8', errors='ignore') as f:
             for line in f:
                 parts = line.strip().split()
                 if not parts or line.startswith('#'):
