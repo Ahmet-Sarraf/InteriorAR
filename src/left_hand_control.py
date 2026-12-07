@@ -58,7 +58,7 @@ class LeftHandControl:
         self.scaling_cooldown_until = now_f + 0.14
         if self.held_item is not None and self.cursor.get_pos() is not None:
             cpos = self.cursor.get_pos()
-            eff_y = self.held_item.pos[1] - (self.held_item.elevation_px if (self.held_item.is_wall_item and not self.top_down_mode) else 0.0)
+            eff_y = self.held_item.pos[1] - (self.held_item.elevation_px if self.held_item.is_wall_item else 0.0)
             self.offset_x = self.held_item.pos[0] - cpos[0]
             self.offset_y = eff_y - cpos[1]
 
