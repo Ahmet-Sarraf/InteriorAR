@@ -32,28 +32,27 @@ CEILING_MOUNT_KEYWORDS = (
 )
 
 
-
 class FurnitureItem(FurnitureRender):
     """
-    Odaya yerleştirilen etkileşimli 3B/2B mobilya nesnesi.
-    3B izometrik stüdyo, Canlı AR ve 2B kat planı projeksiyonunu, masaüstü istiflemeyi ve çarpışmayı destekler.
+    3B izometrik stüdyoya yerleştirilen etkileşimli mobilya nesnesi.
+    Masaüstü istifleme, duvar montajı, çarpışma kontrolü ve JSON serileştirmeyi destekler.
     """
+
     def __init__(self, name, obj_path, initial_pos=(320, 320), initial_scale=250.0):
         self.name = name
         self.obj_path = obj_path
         self.model = get_cached_model(obj_path)
         self.pos = np.array(initial_pos, dtype=np.float32)  # (x, y) ekran pikseli
         self.scale = float(initial_scale)                   # piksel ölçeği
-        # 215° yatay açı (yaw) ve 16° eğim (pitch) modeli doğal izometrik cephede konumlandırır
         self.rotation_y = 215.0
         self.rotation_x = 16.0
-        self.custom_color = None                           # ana materyal için (B, G, R) renk geçersiz kılması
+        self.custom_color = None                            # ana materyal için (B, G, R) renk geçersiz kılması
         self.is_grabbed = False
         self.is_colliding = False
         self.obstruction_warning = None
         self.is_locked = False
-        self.bounding_box = (0, 0, 0, 0)                   # (x1, y1, x2, y2) görsel ekran sınırları
-        self.footprint_box = (0, 0, 0, 0)                  # (fx1, fy1, fx2, fy2) zemin taban izi sınırları
+        self.bounding_box = (0, 0, 0, 0)                    # (x1, y1, x2, y2) görsel ekran sınırları
+        self.footprint_box = (0, 0, 0, 0)                   # (fx1, fy1, fx2, fy2) zemin taban izi sınırları
 
         base_fname = os.path.splitext(os.path.basename(obj_path))[0].lower()
         self.asset_id = base_fname
@@ -69,7 +68,6 @@ class FurnitureItem(FurnitureRender):
             and 'upper' not in base_fname
         )
 
-        # Duvar/tavan eşyaları için varsayılan piksel yüksekliği; masaüstü eşyalarda dinamik hesaplanır
         if self.is_ceiling_item:
             self.elevation_px = 140.0
         elif self.is_wall_item:
@@ -88,15 +86,15 @@ class FurnitureItem(FurnitureRender):
             return 2
         return 1
 
-    def get_ground_offset_y(self, top_down_mode=False, pitch_deg=16.0):
+    def get_ground_offset_y(self, pitch_deg=16.0):
         """3B merkezden zemin temas noktasına (y = -dy/2) düşey ekran piksel farkını döner."""
-        if top_down_mode or self.is_floor_item or not hasattr(self.model, "dimensions"):
+        if self.is_floor_item or not hasattr(self.model, "dimensions"):
             return 0.0
         dy = float(self.model.dimensions[1])
         return 0.5 * dy * self.scale * math.cos(math.radians(float(pitch_deg)))
 
     def get_metric_dimensions_cm(self, room=None):
-        """Aktif oda boyutuna göre kalibre edilmiş fiziksel (genişlik, derinlik, yükseklik) cm ölçüsünü döner."""
+        """Oda boyutuna göre kalibre edilmiş fiziksel (genişlik, derinlik, yükseklik) cm ölçüsünü döner."""
         dx, dy, dz = getattr(self.model, "dimensions", (0.7, 0.7, 0.7))
         cm_per_px = room.get_cm_per_3d_px() if room is not None else 0.80
         w_cm = max(10, int(round(float(dx) * float(self.scale) * cm_per_px)))
@@ -109,7 +107,6 @@ class FurnitureItem(FurnitureRender):
         if not hasattr(self.model, "dimensions"):
             return 36.0
         dy = float(self.model.dimensions[1])
-        # Alçak yüzeyler (yatak, sehpa, kanepe) ile yüksek yüzeyler (masa, tezgah) için çarpan ayrımı
         factor = 0.42 if any(k in self.asset_id for k in ("bed", "coffee", "sofa", "lounge", "bench")) else 0.58
         return max(18.0, min(72.0, dy * self.scale * factor))
 
@@ -125,21 +122,21 @@ class FurnitureItem(FurnitureRender):
             "is_wall_item": bool(self.is_wall_item),
             "is_locked": bool(self.is_locked),
             "auto_wall_mounted": bool(getattr(self, "_auto_wall_mounted", False)),
-            "custom_color": list(self.custom_color) if self.custom_color is not None else None
+            "custom_color": list(self.custom_color) if self.custom_color is not None else None,
         }
 
     @classmethod
-    def from_dict(cls, data, models_dir, top_down_mode=False):
+    def from_dict(cls, data, models_dir):
         """Sözlük verisinden FurnitureItem nesnesini geri yükler."""
         obj_path = os.path.join(models_dir, data["obj_file"])
         item = cls(
             data["name"],
             obj_path,
             initial_pos=tuple(data["pos"]),
-            initial_scale=float(data["scale"])
+            initial_scale=float(data["scale"]),
         )
         item.rotation_y = float(data.get("rotation_y", 215.0))
-        item.rotation_x = 89.0 if top_down_mode else 16.0
+        item.rotation_x = 16.0
         item.is_locked = bool(data.get("is_locked", False))
         item._auto_wall_mounted = bool(data.get("auto_wall_mounted", False))
         if "is_wall_item" in data:
@@ -195,13 +192,10 @@ class FurnitureItem(FurnitureRender):
             return False
 
         pair_ids = (self.asset_id, other.asset_id)
-        # Sandalye ve taburelerin masa/tezgah altına girmesine izin ver
         if any("chair" in x or "stool" in x for x in pair_ids) and any("desk" in x or "table" in x or "bar" in x for x in pair_ids):
             return False
-        # Komodinlerin yatağın hemen yanında durmasına izin ver
         if any("cabinetbed" in x or "sidetable" in x for x in pair_ids) and any("bed" in x for x in pair_ids):
             return False
-        # Pufların kanepe/koltuk yanında durmasına izin ver
         if any("ottoman" in x for x in pair_ids) and any("sofa" in x or "lounge" in x for x in pair_ids):
             return False
 
