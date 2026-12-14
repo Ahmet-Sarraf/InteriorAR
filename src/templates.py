@@ -15,14 +15,27 @@ from src.text_renderer import put_text
 class SceneHistory:
     """Undo/Redo geçmişini, tek dosyalı JSON kaydını ve temiz fotoğraf çıktısını yönetir."""
 
-    def __init__(self, base_dir, max_steps=30):
+    def __init__(self, base_dir, max_steps=30, room_id="standart"):
         self.base_dir = base_dir
         self.max_steps = max_steps
+        self.room_id = room_id or "standart"
         self.undo_stack = []
         self.redo_stack = []
         self.designs_dir = os.path.join(base_dir, "designs")
         self.snapshots_dir = os.path.join(base_dir, "snapshots")
-        self.default_save_path = os.path.join(self.designs_dir, "kayitli_oda.json")
+        self.default_save_path = self.get_save_path(base_dir, self.room_id)
+
+    @staticmethod
+    def get_save_path(base_dir, room_id="standart"):
+        """Oda kimliğine göre kayıt dosyası yolunu döner (standart oda için kayitli_oda.json)."""
+        rid = room_id or "standart"
+        fname = "kayitli_oda.json" if rid == "standart" else f"kayitli_{rid}.json"
+        return os.path.join(base_dir, "designs", fname)
+
+    @classmethod
+    def has_saved_design(cls, base_dir, room_id="standart"):
+        """Verilen oda için kayıtlı bir tasarım dosyası bulunup bulunmadığını döner."""
+        return os.path.exists(cls.get_save_path(base_dir, room_id))
 
     @staticmethod
     def _serialize_state(scene_items):
@@ -69,11 +82,13 @@ class SceneHistory:
             if isinstance(d, dict) and "obj_file" in d and os.path.exists(os.path.join(models_dir, d["obj_file"]))
         ]
 
-    def save_to_disk(self, scene_items):
-        """Mevcut sahneyi `designs/kayitli_oda.json` dosyasına kaydeder."""
+    def save_to_disk(self, scene_items, room=None):
+        """Mevcut sahneyi oda profiline ait JSON dosyasına kaydeder."""
         os.makedirs(self.designs_dir, exist_ok=True)
         payload = {
             "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "room_id": getattr(room, "room_id", self.room_id),
+            "room_name": room.current_size["name"] if room is not None else self.room_id,
             "item_count": len(scene_items),
             "items": [it.to_dict() for it in scene_items],
         }
@@ -105,8 +120,9 @@ class SceneHistory:
             it.is_grabbed = was_g
 
         h, w = clean_frame.shape[:2]
-        stamp = f"InteriorAR Studio  |  3B STÜDYO RENDER  |  {len(scene_items)} Eşya"
-        put_text(clean_frame, stamp, (w - 360, h - 18), 0.45, (180, 210, 230), 1)
+        room_lbl = room.preset["title"].upper() if room is not None and hasattr(room, "preset") else "3B STÜDYO"
+        stamp = f"InteriorAR Studio  |  {room_lbl}  |  {len(scene_items)} Eşya"
+        put_text(clean_frame, stamp, (w - 390, h - 18), 0.45, (180, 210, 230), 1)
 
         fname = f"tasarim_{time.strftime('%Y%m%d_%H%M%S')}.png"
         out_path = os.path.join(self.snapshots_dir, fname)
