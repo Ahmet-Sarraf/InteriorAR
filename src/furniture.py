@@ -13,22 +13,28 @@ TABLETOP_KEYWORDS = (
     "kitchencoffeemachine", "kitchenblender", "kitchenmicrowave",
     "radio", "speakersmall", "plantsmall", "pillow", "bear",
     "televisionantenna", "televisionmodern", "televisionvintage",
+    "vase", "plate", "fork", "knife", "spoon", "toiletpaper",
+    "lightdesk", "houseplant8",
 )
 
 SURFACE_PROVIDER_KEYWORDS = (
     "table", "desk", "sidetable", "cabinettelevision", "cabinetbed",
-    "kitchenbar", "kitchensink", "kitchenstove", "bed", "loungesofa",
-    "loungedesignsofa", "bookcaseopenlow", "bench", "bathroomcabinet",
+    "kitchenbar", "kitchensink", "kitchenstove", "kitchencabinet",
+    "kitchenoven", "kitchen1drawers", "kitchen2drawers", "kitchen3drawers",
+    "bed", "loungesofa", "loungedesignsofa", "fpsofa", "uhicouch",
+    "bookcaseopenlow", "shelfsmall", "nightstand", "uhidrawer", "fireplace",
+    "bench", "bathroomcabinet", "washer", "washingmachine", "dryer", "kitchenfridgesmall",
 )
 
 WALL_MOUNT_KEYWORDS = (
     "lampwall", "bathroommirror", "hoodlarge", "hoodmodern",
     "kitchencabinetupper", "wallclock", "wallpainting", "clock",
-    "painting", "walldecor",
+    "painting", "walldecor", "curtains", "bathroomtowel",
 )
 
 CEILING_MOUNT_KEYWORDS = (
     "ceilingfan", "lampsquareceiling",
+    "lightceiling", "lightchandelier", "lightcube", "lighticosahedron", "lightsmall",
 )
 
 
@@ -56,8 +62,19 @@ class FurnitureItem(FurnitureRender):
 
         base_fname = os.path.splitext(os.path.basename(obj_path))[0].lower()
         self.asset_id = base_fname
-        self.is_floor_item = ('rug' in base_fname or (base_fname.startswith('floor') and 'lamp' not in base_fname))
-        self.is_tabletop_item = any(k in base_fname for k in TABLETOP_KEYWORDS)
+        self.is_floor_item = (
+            'rug' in base_fname
+            or 'carpet' in base_fname
+            or (base_fname.startswith('floor') and 'lamp' not in base_fname)
+        )
+        self.is_tabletop_item = (
+            base_fname == "books"
+            or (
+                any(k in base_fname for k in TABLETOP_KEYWORDS if k != "books")
+                and "bookcase" not in base_fname
+                and "bookshelf" not in base_fname
+            )
+        )
         self._default_wall_item = any(k in base_fname for k in WALL_MOUNT_KEYWORDS) or (base_fname == "coatrack")
         self.is_wall_item = self._default_wall_item
         self.is_ceiling_item = any(k in base_fname for k in CEILING_MOUNT_KEYWORDS)
@@ -65,7 +82,9 @@ class FurnitureItem(FurnitureRender):
             not self.is_tabletop_item
             and not self.is_floor_item
             and any(k in base_fname for k in SURFACE_PROVIDER_KEYWORDS)
-            and 'upper' not in base_fname
+            and "upper" not in base_fname
+            and "stacked" not in base_fname
+            and "chair" not in base_fname
         )
 
         if self.is_ceiling_item:
@@ -102,13 +121,42 @@ class FurnitureItem(FurnitureRender):
         h_cm = max(10, int(round(float(dy) * float(self.scale) * cm_per_px)))
         return w_cm, d_cm, h_cm
 
-    def get_surface_height_px(self):
-        """Masaüstü eşyaların yerleştirileceği üst yüzey piksel yüksekliğini döner."""
+    def get_surface_height_px(self, pitch_deg=16.0):
+        """Masaüstü eşyaların yerleştirileceği gerçek 3B üst destek yüzeyi piksel yüksekliğini döner."""
         if not hasattr(self.model, "dimensions"):
             return 36.0
         dy = float(self.model.dimensions[1])
-        factor = 0.42 if any(k in self.asset_id for k in ("bed", "coffee", "sofa", "lounge", "bench")) else 0.58
-        return max(18.0, min(72.0, dy * self.scale * factor))
+        cos_p = math.cos(math.radians(float(pitch_deg)))
+        aid = self.asset_id
+        if ("sofa" in aid and "ottoman" not in aid) or aid in ("bench", "benchcushion"):
+            h_ratio = 0.52
+        elif "bedbunk" in aid:
+            h_ratio = 0.88
+        elif "bed" in aid and "cabinet" not in aid:
+            h_ratio = 0.62
+        elif any(k in aid for k in ("kitchencabinet", "kitchensink", "kitchenstove")):
+            h_ratio = 0.93
+        else:
+            h_ratio = 0.98
+        return max(14.0, dy * float(self.scale) * cos_p * h_ratio)
+
+    def get_floor_footprint_rect(self, pitch_deg=16.0):
+        """Eşyanın zemin düzlemindeki (Y=0) taban izi dikdörtgenini (x1, y1, x2, y2) döner."""
+        fx1, fy1, fx2, fy2 = self.get_footprint_rect()
+        g_off = self.get_ground_offset_y(pitch_deg=pitch_deg)
+        return (fx1, fy1 + g_off, fx2, fy2 + g_off)
+
+    def get_top_surface_rect(self, pitch_deg=16.0):
+        """Yüzey sağlayıcı mobilyanın ekranda görünen üst tabla dikdörtgenini (x1, y1, x2, y2) döner."""
+        fx1, fy1, fx2, fy2 = self.get_floor_footprint_rect(pitch_deg=pitch_deg)
+        surf_h = self.get_surface_height_px(pitch_deg=pitch_deg)
+        return (fx1, fy1 - surf_h, fx2, fy2 - surf_h)
+
+    def get_visual_anchor_y(self):
+        """İmleçle tutma/taşıma için eşyanın ekrandaki görsel merkez Y koordinatını döner."""
+        if self.is_wall_item or self.is_tabletop_item:
+            return float(self.pos[1]) - float(self.elevation_px)
+        return float(self.pos[1])
 
     def to_dict(self):
         """Mobilya durumunu JSON uyumlu sözlüğe dönüştürür."""
@@ -159,13 +207,12 @@ class FurnitureItem(FurnitureRender):
         copied.custom_color = self.custom_color
         return copied
 
-    def contains_point(self, pt):
+    def contains_point(self, pt, pad=8):
         """Verilen 2B ekran noktasının (x, y) eşyanın etkileşim sınırları içinde olup olmadığını döner."""
         if pt is None:
             return False
         x, y = pt
         x1, y1, x2, y2 = self.bounding_box
-        pad = 20
         return (x1 - pad <= x <= x2 + pad) and (y1 - pad <= y <= y2 + pad)
 
     def get_footprint_rect(self):
@@ -194,7 +241,7 @@ class FurnitureItem(FurnitureRender):
         pair_ids = (self.asset_id, other.asset_id)
         if any("chair" in x or "stool" in x for x in pair_ids) and any("desk" in x or "table" in x or "bar" in x for x in pair_ids):
             return False
-        if any("cabinetbed" in x or "sidetable" in x for x in pair_ids) and any("bed" in x for x in pair_ids):
+        if any("cabinetbed" in x or "sidetable" in x or "nightstand" in x for x in pair_ids) and any("bed" in x for x in pair_ids):
             return False
         if any("ottoman" in x for x in pair_ids) and any("sofa" in x or "lounge" in x for x in pair_ids):
             return False
@@ -212,5 +259,5 @@ class FurnitureItem(FurnitureRender):
     def update_transform(self, delta_x=0, delta_y=0, delta_scale=0, delta_rot=0):
         self.pos[0] += delta_x
         self.pos[1] += delta_y
-        self.scale = max(45.0, min(350.0, self.scale + delta_scale))
+        self.scale = max(28.0, min(350.0, self.scale + delta_scale))
         self.rotation_y = (self.rotation_y + delta_rot) % 360.0
