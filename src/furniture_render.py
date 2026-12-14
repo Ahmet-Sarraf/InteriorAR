@@ -109,7 +109,7 @@ class FurnitureRender:
 
         return np.clip(shaded, 0, 255).astype(np.uint8)
 
-    def _draw_item_badge(self, frame, show_lock_badge=False, room=None):
+    def _draw_item_badge(self, frame, show_lock_badge=False, room=None, is_hovered=False):
         y1 = self.bounding_box[1]
         if self.is_locked and (show_lock_badge or self.is_grabbed):
             self._draw_badge_box(
@@ -138,6 +138,11 @@ class FurnitureRender:
                     frame, self.pos[0], y1, f"{w_cm}x{d_cm}x{h_cm} cm", 0.33, 1,
                     bg_col=(20, 28, 38), text_col=(170, 240, 255), border_col=(0, 210, 240),
                 )
+        elif is_hovered:
+            self._draw_badge_box(
+                frame, self.pos[0], y1, self.name, 0.33, 1,
+                bg_col=(22, 36, 40), text_col=(170, 255, 225), border_col=(140, 230, 60),
+            )
 
     @staticmethod
     def _draw_badge_box(frame, center_x, top_y, text, font_scale, thickness, bg_col, text_col, border_col=None, pad_x=5, pad_y=3):
@@ -150,7 +155,7 @@ class FurnitureRender:
             cv2.rectangle(frame, (tx - pad_x, ty - th - pad_y), (tx + tw + pad_x, ty + pad_y), border_col, 1, cv2.LINE_AA)
         put_text(frame, text, (tx, ty), font_scale, text_col, thickness)
 
-    def render(self, frame, draw_wireframe=False, show_lock_badge=False, room=None, draw_badges=True, transform=None):
+    def render(self, frame, draw_wireframe=False, show_lock_badge=False, room=None, draw_badges=True, transform=None, is_hovered=False):
         """Tek bir 3B mobilya modelini arka yüz eleme ve stüdyo aydınlatması ile kare üzerine çizer."""
         if len(self.model.vertices) == 0 or len(self.model.faces) == 0:
             return
@@ -174,11 +179,13 @@ class FurnitureRender:
         self._compute_footprint(R, cos_x)
         shaded_colors = self._shade_visible_faces(rot_normals_room, rot_normals_cam, sorted_vis)
 
-        draw_edges = draw_wireframe or self.is_grabbed
+        draw_edges = draw_wireframe or self.is_grabbed or is_hovered
         if self.is_grabbed and self.is_colliding:
             wire_color = (40, 60, 255)
         elif self.is_grabbed:
             wire_color = (0, 255, 255)
+        elif is_hovered:
+            wire_color = (180, 235, 60)
         else:
             wire_color = (40, 40, 40)
 
@@ -191,4 +198,4 @@ class FurnitureRender:
                 cv2.polylines(frame, [pts], isClosed=True, color=wire_color, thickness=1, lineType=cv2.LINE_AA)
 
         if draw_badges:
-            self._draw_item_badge(frame, show_lock_badge=show_lock_badge, room=room)
+            self._draw_item_badge(frame, show_lock_badge=show_lock_badge, room=room, is_hovered=is_hovered)
