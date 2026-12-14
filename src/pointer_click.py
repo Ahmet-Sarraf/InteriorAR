@@ -1,6 +1,7 @@
 """Sağ el çimdik tıklamalarını arayüze ve sahneye yönlendirir."""
 
 import time
+from src.physics import find_supporting_surface
 
 
 class PointerClick:
@@ -52,12 +53,11 @@ class PointerClick:
             self.set_status(f"KİLİTLİ: {clicked_item.name} kilitli (Üzerinde bekleyip kilidi açabilirsiniz).", "WARNING")
             return
         now_cd = time.time()
-        for stale_it in [it for it, ts in self.dropped_cooldowns.items() if now_cd - ts >= 2.0]:
+        for stale_it in [it for it, ts in self.dropped_cooldowns.items() if now_cd - ts >= 0.45]:
             self.dropped_cooldowns.pop(stale_it, None)
         if clicked_item in self.dropped_cooldowns:
             elapsed = now_cd - self.dropped_cooldowns[clicked_item]
-            if elapsed < 2.0:
-                self.set_status(f"KORUMA: {clicked_item.name} henüz bırakıldı ({round(2.0 - elapsed, 1)}sn bekleyin)", "WARNING")
+            if elapsed < 0.45:
                 return
 
         self.push_undo()
@@ -65,10 +65,26 @@ class PointerClick:
         self.grabbed_at_time = now_cd
         self.grabbed_via_pinch = True
         self._held_spawned_fresh = False
+        self._grab_cursor_origin = self.cursor_pos
+        self._prev_drag_cursor = self.cursor_pos
         self._last_valid_hold_pos = (float(clicked_item.pos[0]), float(clicked_item.pos[1]))
         self.offset_x = clicked_item.pos[0] - self.cursor_pos[0]
-        eff_y = clicked_item.pos[1] - (clicked_item.elevation_px if clicked_item.is_wall_item else 0.0)
+        eff_y = clicked_item.get_visual_anchor_y()
         self.offset_y = eff_y - self.cursor_pos[1]
+
+        # Yüzey sağlayıcı (masa/sehpa/ünite) tutulursa üzerindeki kilitli olmayan eşyaları da birlikte taşı
+        self._carried_surface_items = []
+        if clicked_item.is_surface_provider:
+            for child in self.scene_items:
+                if child is clicked_item or not child.is_tabletop_item or child.is_wall_item or child.is_locked:
+                    continue
+                supp, _ = find_supporting_surface(child, [clicked_item], pitch_deg=16.0)
+                if supp is clicked_item:
+                    self._carried_surface_items.append((
+                        child,
+                        float(child.pos[0] - clicked_item.pos[0]),
+                        float(child.pos[1] - clicked_item.pos[1]),
+                    ))
         self.set_status(f"SAĞ EL TUTUYOR: {clicked_item.name} | SOL EL çimdikle Boyut & 360° Yön ayarlayın.", "HOLDING")
         self.menu_open = False
         self.active_menu_item = clicked_item
