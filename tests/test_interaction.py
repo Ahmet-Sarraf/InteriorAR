@@ -16,6 +16,7 @@ from src.physics import (
     update_scene_physics,
 )
 from src.room import VirtualRoom
+from src.room_selector import RoomSelector
 from src.trash import TrashCan
 from src.ui import UIOverlay
 
@@ -199,6 +200,11 @@ class TestInteraction(unittest.TestCase):
         self.assertGreater(tv.elevation_px, 30.0)
         self.assertTrue(any(g["type"] == "wall_3d" for g in tv_guides))
 
+        # Laptop veya yastık arka duvar hizasına sürüklendiğinde yanlışlıkla tablo gibi duvara yapışmamalı
+        laptop = FurnitureItem("Laptop", os.path.join(MODELS_DIR, "laptop.obj"), initial_pos=(420, 320), initial_scale=72.0)
+        compute_smart_alignment(420, 320, laptop, [laptop], 1280, 720, room=room)
+        self.assertFalse(laptop.is_wall_item)
+
     def test_anchor_transform_handles_slow_drag_and_diagonal_lift(self):
         axis = None
         new_scale, new_rot = 135.0, 215.0
@@ -280,8 +286,22 @@ class TestInteraction(unittest.TestCase):
 
         item = ctrl.scene_items[0]
         cx, cy = int(item.pos[0]), int(item.pos[1])
-        # Sağ el normal webcam çimdik mesafesinde (30px) 2 karede eşyayı tutmalı
+
+        # Uzak el (palm_sz ~62px) parmaklar 30px açıkken yanlışlıkla eşyayı TUTMAMALI
+        far_relaxed = _make_hand(cx + 6, cy + 25, tip_dist=30.0)
+        far_relaxed[8] = (cx, cy, 0.0)
+        far_relaxed[4] = (cx - 30, cy, 0.0)
+        ctrl.process_pointer(far_relaxed, None, HandTracker, base_bg, 1280, 720)
+        ctrl.process_pointer(far_relaxed, None, HandTracker, base_bg, 1280, 720)
+        self.assertIsNone(ctrl.held_item)
+
+        # Normal kamera mesafesindeki el (palm_sz ~125px) 30px çimdik mesafesinde 2 karede eşyayı tutmalı
+        ctrl.process_pointer(None, None, HandTracker, base_bg, 1280, 720)
         right_pinch = _make_hand(cx + 6, cy + 25, tip_dist=30.0)
+        right_pinch[0] = (cx + 6, cy + 150, 0.0)
+        right_pinch[5] = (cx - 28, cy + 25, 0.0)
+        right_pinch[9] = (cx + 6, cy + 20, 0.0)
+        right_pinch[17] = (cx + 38, cy + 30, 0.0)
         right_pinch[8] = (cx, cy, 0.0)
         right_pinch[4] = (cx - 30, cy, 0.0)
         ctrl.process_pointer(right_pinch, None, HandTracker, base_bg, 1280, 720)
@@ -295,6 +315,202 @@ class TestInteraction(unittest.TestCase):
         ctrl.process_pointer(right_pinch, None, HandTracker, base_bg, 1280, 720)
         ctrl.process_pointer(right_pinch, None, HandTracker, base_bg, 1280, 720)
         self.assertIsNone(ctrl.held_item)
+
+    def test_casual_hand_sweep_and_flat_profile_hand_do_not_accidental_grab(self):
+        ctrl = StudioController(BASE_DIR)
+        base_bg = ctrl.room.get_studio_canvas(1280, 720)
+        display = base_bg.copy()
+        ctrl.render(display, None, None, (None, None), 60.0)
+
+        item = ctrl.scene_items[0]
+        cx, cy = int(item.pos[0]), int(item.pos[1])
+
+        # 1. Orta hızda (18 px/kare) el gezdirirken parmaklar yakın görünse bile eşyayı yanlışlıkla tutmamalı
+        for x in (cx - 36, cx - 18, cx, cx + 18, cx + 36):
+            sweeping = _make_hand(float(x), float(cy + 25), tip_dist=10.0)
+            sweeping[8] = (int(x), cy, 0.0)
+            sweeping[4] = (int(x) - 10, cy, 0.0)
+            ctrl.process_pointer(sweeping, None, HandTracker, base_bg, 1280, 720)
+        self.assertIsNone(ctrl.held_item)
+
+        # 2. Düz açık el yan (profil) döndüğünde 2B başparmak-işaret çakışsa bile çimdik sayılmamalı
+        flat_profile = _make_hand(cx, cy + 25, tip_dist=8.0)
+        flat_profile[0] = (cx, cy + 120, 0.0)
+        flat_profile[8] = (cx, cy, 0.0)
+        flat_profile[12] = (cx + 6, cy - 4, 0.0)
+        flat_profile[16] = (cx + 10, cy + 2, 0.0)
+        flat_profile[4] = (cx - 8, cy + 4, 0.0)
+        is_p, _, _, _ = HandTracker.get_pinch(flat_profile, adaptive=True, was_pinching=False)
+        self.assertFalse(is_p)
+
+    def test_pinch_dip_stabilization_and_mid_drag_dropout_resilience(self):
+        ctrl = StudioController(BASE_DIR)
+        base_bg = ctrl.room.get_studio_canvas(1280, 720)
+        display = base_bg.copy()
+        ctrl.render(display, None, None, (None, None), 60.0)
+
+        item = ctrl.scene_items[0]
+        cx, cy = int(item.pos[0]), int(item.pos[1])
+
+        # Açık elle hedef üzerine nişan al
+        aim_hand = _make_hand(cx, cy + 35, tip_dist=55.0)
+        aim_hand[0] = (cx, cy + 135, 0.0)
+        aim_hand[8] = (cx, cy, 0.0)
+        aim_hand[4] = (cx - 20, cy + 50, 0.0)
+        ctrl.process_pointer(aim_hand, None, HandTracker, base_bg, 1280, 720)
+
+        # Avuç sabitken işaret parmağı çimdik için 45px aşağı büküldüğünde imleç hedeften kaymamalı
+        closing_hand = list(aim_hand)
+        closing_hand[8] = (cx, cy + 45, 0.0)
+        closing_hand[4] = (cx - 12, cy + 45, 0.0)
+        ctrl.process_pointer(closing_hand, None, HandTracker, base_bg, 1280, 720)
+        ctrl.process_pointer(closing_hand, None, HandTracker, base_bg, 1280, 720)
+        self.assertIs(ctrl.held_item, item)
+        self.assertLess(abs(ctrl.cursor_pos[1] - cy), 12)
+
+        # Sürükleme ortasında 1 karelik el kaybı (None) eşyayı düşürmemeli
+        drag_hand = _make_hand(cx + 70, cy + 35, tip_dist=12.0)
+        drag_hand[0] = (cx + 70, cy + 135, 0.0)
+        drag_hand[8] = (cx + 70, cy + 45, 0.0)
+        drag_hand[4] = (cx + 58, cy + 45, 0.0)
+        ctrl.process_pointer(drag_hand, None, HandTracker, base_bg, 1280, 720)
+        ctrl.process_pointer(None, None, HandTracker, base_bg, 1280, 720)
+        ctrl.process_pointer(drag_hand, None, HandTracker, base_bg, 1280, 720)
+        ctrl.process_pointer(drag_hand, None, HandTracker, base_bg, 1280, 720)
+        self.assertIs(ctrl.held_item, item)
+
+        # Kısa sürede bile sürükleyip parmakları tamamen açınca eşya yapışılı kalmayıp bırakılmalı
+        release_hand = list(drag_hand)
+        release_hand[4] = (cx - 20, cy + 45, 0.0)
+        ctrl.process_pointer(release_hand, None, HandTracker, base_bg, 1280, 720)
+        self.assertIsNone(ctrl.held_item)
+
+    def test_right_hand_grabs_chair_in_front_of_table_instead_of_table(self):
+        ctrl = StudioController(BASE_DIR)
+        table = FurnitureItem("Masa", os.path.join(MODELS_DIR, "table.obj"), initial_pos=(640, 450), initial_scale=138.0)
+        chair = FurnitureItem("Sandalye", os.path.join(MODELS_DIR, "chair.obj"), initial_pos=(655, 432), initial_scale=122.0)
+        ctrl.scene_items = [table, chair]
+
+        base_bg = ctrl.room.get_studio_canvas(1280, 720)
+        display = base_bg.copy()
+        ctrl.render(display, None, None, (None, None), 60.0)
+
+        # Sandalyenin merkezi Masanın 2B bounding_box'ı içinde ve chair.pos[1] < table.pos[1] olmasına rağmen Sandalye tutulmalı
+        cx, cy = 655, 432
+        right_pinch = _make_hand(cx + 6, cy + 25, tip_dist=28.0)
+        right_pinch[0] = (cx + 6, cy + 150, 0.0)
+        right_pinch[5] = (cx - 28, cy + 25, 0.0)
+        right_pinch[9] = (cx + 6, cy + 20, 0.0)
+        right_pinch[17] = (cx + 38, cy + 30, 0.0)
+        right_pinch[8] = (cx, cy, 0.0)
+        right_pinch[4] = (cx - 28, cy, 0.0)
+
+        ctrl.process_pointer(right_pinch, None, HandTracker, base_bg, 1280, 720)
+        ctrl.process_pointer(right_pinch, None, HandTracker, base_bg, 1280, 720)
+        self.assertIs(ctrl.held_item, chair)
+
+    def test_live_camera_ergonomic_left_corner_reach(self):
+        class LiveTrackerStub:
+            get_fingers_up = staticmethod(HandTracker.get_fingers_up)
+            get_pinch = staticmethod(HandTracker.get_pinch)
+            get_stable_palm_anchor = staticmethod(HandTracker.get_stable_palm_anchor)
+            get_hand_depth_size = staticmethod(HandTracker.get_hand_depth_size)
+
+        ctrl = StudioController(BASE_DIR)
+        base_bg = ctrl.room.get_studio_canvas(1280, 720)
+        tracker_inst = LiveTrackerStub()
+
+        # Sağ el kamera kadrajında göğsün soluna (~x=200px, %15.6) geldiğinde ekranın en sol köşesine (x=0) dayanmalı
+        left_reach_hand = _make_hand(230.0, 360.0, tip_dist=65.0)
+        left_reach_hand[8] = (200, 320, 0.0)
+        left_reach_hand[4] = (265, 355, 0.0)
+        ctrl.process_pointer(left_reach_hand, None, tracker_inst, base_bg, 1280, 720)
+        self.assertEqual(ctrl.cursor_pos[0], 0)
+
+    def test_place_books_on_table_at_visual_cursor_and_carry_with_table(self):
+        ctrl = StudioController(BASE_DIR)
+        base_bg = ctrl.room.get_studio_canvas(1280, 720)
+        table = FurnitureItem("Yemek Masası", os.path.join(MODELS_DIR, "table.obj"), initial_pos=(640, 460), initial_scale=138.0)
+        books = FurnitureItem("Kitap Grubu", os.path.join(MODELS_DIR, "books.obj"), initial_pos=(480, 520), initial_scale=52.0)
+        ctrl.scene_items = [table, books]
+        ctrl.render(base_bg.copy(), None, None, (None, None), 60.0)
+
+        # 1. İmleç doğrudan masanın ekranda görünen üst tablasının ortasına getirildiğinde kitap masaya tam oturmalı
+        tx1, ty1, tx2, ty2 = table.get_top_surface_rect()
+        tcx, tcy = int(0.5 * (tx1 + tx2)), int(0.5 * (ty1 + ty2))
+        ctrl.held_item = books
+        ctrl.offset_x = ctrl.offset_y = 0.0
+        ctrl.cursor_pos = (tcx, tcy)
+        ctrl._move_held_item(1280, 720)
+        ctrl.release_held_item(allow_trash=False, cursor_pt=(tcx, tcy))
+        update_scene_physics(ctrl.scene_items, room=ctrl.room)
+
+        self.assertGreater(books.elevation_px, 40.0)
+        vis_bottom_y = (books.pos[1] - books.elevation_px) + books.get_ground_offset_y()
+        self.assertGreaterEqual(vis_bottom_y, ty1)
+        self.assertLessEqual(vis_bottom_y, ty2)
+
+        # 2. Masa tutulduğunda ve sürüklendiğinde üzerindeki kitap da masayla birlikte taşınmalı
+        time.sleep(0.50)
+        table_grab_pt = (int(tx1 + 10), int(tcy + 4))
+        grab_hand = _make_hand(table_grab_pt[0] + 6, table_grab_pt[1] + 25, tip_dist=28.0)
+        grab_hand[0] = (table_grab_pt[0] + 6, table_grab_pt[1] + 150, 0.0)
+        grab_hand[5] = (table_grab_pt[0] - 28, table_grab_pt[1] + 25, 0.0)
+        grab_hand[9] = (table_grab_pt[0] + 6, table_grab_pt[1] + 20, 0.0)
+        grab_hand[17] = (table_grab_pt[0] + 38, table_grab_pt[1] + 30, 0.0)
+        grab_hand[8] = (table_grab_pt[0], table_grab_pt[1], 0.0)
+        grab_hand[4] = (table_grab_pt[0] - 28, table_grab_pt[1], 0.0)
+        ctrl.process_pointer(grab_hand, None, HandTracker, base_bg, 1280, 720)
+        ctrl.process_pointer(grab_hand, None, HandTracker, base_bg, 1280, 720)
+        self.assertIs(ctrl.held_item, table)
+
+        rel_book_x = float(books.pos[0] - table.pos[0])
+        rel_book_y = float(books.pos[1] - table.pos[1])
+        old_table_x = float(table.pos[0])
+        ctrl.cursor_pos = (table_grab_pt[0] - 80, table_grab_pt[1])
+        ctrl._move_held_item(1280, 720)
+        self.assertLess(float(table.pos[0]), old_table_x - 70.0)
+        self.assertAlmostEqual(float(books.pos[0] - table.pos[0]), rel_book_x, places=3)
+        self.assertAlmostEqual(float(books.pos[1] - table.pos[1]), rel_book_y, places=3)
+
+    def test_left_hand_targets_computer_on_table_instead_of_table_or_distant_item(self):
+        ctrl = StudioController(BASE_DIR)
+        base_bg = ctrl.room.get_studio_canvas(1280, 720)
+        far_chair = ctrl.scene_items[0]
+        far_chair.pos[:] = (960.0, 510.0)
+        desk = FurnitureItem("Çalışma Masası", os.path.join(MODELS_DIR, "desk.obj"), initial_pos=(420, 455), initial_scale=138.0)
+        laptop = FurnitureItem("Dizüstü Bilgisayar", os.path.join(MODELS_DIR, "laptop.obj"), initial_pos=(420, 420), initial_scale=68.0)
+        ctrl.scene_items = [far_chair, desk, laptop]
+
+        # Laptop'u masanın üstüne yerleştir, ardından active_menu_item'ı uzaktaki koltukta bırak
+        ctrl.held_item = laptop
+        ctrl.offset_x = ctrl.offset_y = 0.0
+        tx1, ty1, tx2, ty2 = desk.get_top_surface_rect()
+        ctrl.cursor_pos = (int(0.5 * (tx1 + tx2)), int(0.5 * (ty1 + ty2)))
+        ctrl._move_held_item(1280, 720)
+        ctrl.release_held_item(allow_trash=False, cursor_pt=ctrl.cursor_pos)
+        ctrl.active_menu_item = far_chair
+        ctrl.render(base_bg.copy(), None, None, (None, None), 60.0)
+
+        vcx = int(laptop.pos[0])
+        vcy = int(laptop.pos[1] - laptop.elevation_px)
+
+        # 1. Sol el bilgisayarın hemen yanında (+20px, masa tablası üzerinde) veya tam üstündeyken Bilgisayar'ı hedeflemeli
+        open_left = _make_hand(vcx + 20, vcy + 35, tip_dist=60.0)
+        open_left[0] = (vcx + 20, vcy + 135, 0.0)
+        open_left[8] = (vcx + 20, vcy + 4, 0.0)
+        open_left[4] = (vcx + 65, vcy + 45, 0.0)
+        ctrl.process_left_hand(open_left, HandTracker, frame_h=720)
+        self.assertIs(ctrl.target_scale_item, laptop)
+
+        # 2. Sol el çimdik yaparken işaret parmağı 42px aşağı bükülse bile Masaya kaymayıp Bilgisayar'ı kilitlemeli
+        pinch_left = list(open_left)
+        pinch_left[8] = (vcx + 20, vcy + 46, 0.0)
+        pinch_left[4] = (vcx + 32, vcy + 46, 0.0)
+        for _ in range(3):
+            ctrl.process_left_hand(pinch_left, HandTracker, frame_h=720)
+        self.assertTrue(ctrl.is_scaling_mode)
+        self.assertIs(ctrl.left_locked_item, laptop)
 
     def test_fast_hand_lift_over_item_does_not_accidental_grab(self):
         ctrl = StudioController(BASE_DIR)
@@ -402,6 +618,46 @@ class TestInteraction(unittest.TestCase):
         ctrl.is_scaling_mode = True
         ctrl.render(display, None, None, (None, None), 60.0)
         self.assertEqual(display.shape, (720, 1280, 3))
+
+    def test_room_selector_pinch_and_dwell_selection(self):
+        selector = RoomSelector(base_dir=BASE_DIR, w=1280, h=720, startup_guard=False)
+        self.assertEqual(len(selector.cards), 6)
+
+        # Kart 3 (yatak_odasi) üzerinde çimdik ile seçim
+        bed_card = next(c for c in selector.cards if c["id"] == "yatak_odasi")
+        cx = 0.5 * (bed_card["bbox"][0] + bed_card["bbox"][2])
+        cy = 0.5 * (bed_card["bbox"][1] + bed_card["bbox"][3])
+
+        # İlk karede açık elle üzerine gel, sonra 2 kare çimdik yap
+        open_hand = _make_hand(cx, cy + 25.0, tip_dist=70.0)
+        self.assertIsNone(selector.update(open_hand, HandTracker))
+        self.assertEqual(selector.hovered_card_id, "yatak_odasi")
+
+        pinch_hand = _make_hand(cx, cy + 25.0, tip_dist=10.0)
+        selector.update(pinch_hand, HandTracker)
+        chosen = selector.update(pinch_hand, HandTracker)
+        self.assertEqual(chosen, "yatak_odasi")
+
+        # Dwell (bekleme) ile seçim (mutfak)
+        selector2 = RoomSelector(base_dir=BASE_DIR, w=1280, h=720, startup_guard=False)
+        selector2.dwell_timer.target_time = 0.05
+        kitchen_card = next(c for c in selector2.cards if c["id"] == "mutfak")
+        kx = 0.5 * (kitchen_card["bbox"][0] + kitchen_card["bbox"][2])
+        ky = 0.5 * (kitchen_card["bbox"][1] + kitchen_card["bbox"][3])
+        hand_k = _make_hand(kx, ky + 25.0, tip_dist=70.0)
+        self.assertIsNone(selector2.update(hand_k, HandTracker))
+        time.sleep(0.06)
+        chosen2 = selector2.update(hand_k, HandTracker)
+        self.assertEqual(chosen2, "mutfak")
+
+        frame = selector2.render(fps=60.0)
+        self.assertEqual(frame.shape, (720, 1280, 3))
+
+        # Seçilen odayla kontrolcü başlatıldığında o odanın kendi tasarımı ve başlangıç eşyası açılmalı
+        ctrl_bath = StudioController(BASE_DIR, room_id="banyo")
+        self.assertEqual(ctrl_bath.room.room_id, "banyo")
+        self.assertEqual(len(ctrl_bath.scene_items), 1)
+        self.assertIn("Lavabo", ctrl_bath.scene_items[0].name)
 
 
 if __name__ == "__main__":
