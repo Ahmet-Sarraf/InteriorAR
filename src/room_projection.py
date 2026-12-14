@@ -64,17 +64,57 @@ class RoomProjection:
         margin_u=0.05,
         margin_v=0.05,
     ):
-        """Mobilya konumunu eşyanın yönüne bağlı duvar paylarını gözeterek 3B oda sınırları içinde tutar."""
-        gy = float(y) + float(ground_offset_y)
-        u, v = self.screen_to_room_uv(x, gy, w=w, h=h)
+        """
+        Mobilya konumunu eşyanın yönüne bağlı duvar paylarını gözeterek 3B oda sınırları içinde tutar.
+        İmleç zemin eşkenar dörtgeninin dışına (duvarların üzerine veya ön kenar altına) çıktığında,
+        3B eksenlerde çapraz sıçrama yapmak yerine 2B ekran dörtgeni üzerinde elin yatay hizasına en yakın
+        geçerli zemin noktasına izdüşürür.
+        """
+        gx_target = float(x)
+        gy_target = float(y) + float(ground_offset_y)
+        u, v = self.screen_to_room_uv(gx_target, gy_target, w=w, h=h)
         max_u = max(0.32, 0.49 - float(margin_u))
         max_v = max(0.32, 0.49 - float(margin_v))
-        u_clamped = max(-max_u, min(max_u, u))
-        v_clamped = max(-max_v, min(max_v, v))
-        sx, sy_ground = self.room_uv_to_screen(u_clamped, v_clamped, w=w, h=h)
-        sy = sy_ground - float(ground_offset_y)
 
+        if (-max_u <= u <= max_u) and (-max_v <= v <= max_v):
+            sx, sy_ground = gx_target, gy_target
+        else:
+            sx, sy_ground = self._project_to_floor_quad(gx_target, gy_target, max_u, max_v, w=w, h=h)
+
+        sy = sy_ground - float(ground_offset_y)
         return (
-            float(max(115.0, min(w - 115.0, sx))),
+            float(max(85.0, min(w - 85.0, sx))),
             float(max(160.0, min(h - 55.0, sy))),
         )
+
+    def _project_to_floor_quad(self, gx, gy, max_u, max_v, w=1280, h=720):
+        """Ekran noktasını (gx, gy) geçerli 3B zemin dörtgeninin en yakın kenar noktasına izdüşürür."""
+        corners = (
+            self.room_uv_to_screen(-max_u, -max_v, w=w, h=h),
+            self.room_uv_to_screen(max_u, -max_v, w=w, h=h),
+            self.room_uv_to_screen(max_u, max_v, w=w, h=h),
+            self.room_uv_to_screen(-max_u, max_v, w=w, h=h),
+        )
+        wx = 1.65
+        best_px, best_py = corners[0]
+        best_cost = float("inf")
+
+        for i in range(4):
+            ax, ay = corners[i]
+            bx, by = corners[(i + 1) % 4]
+            dx = bx - ax
+            dy = by - ay
+            denom = wx * dx * dx + dy * dy
+            if denom > 1e-6:
+                t = (wx * dx * (gx - ax) + dy * (gy - ay)) / denom
+                t = max(0.0, min(1.0, t))
+            else:
+                t = 0.0
+            px = ax + t * dx
+            py = ay + t * dy
+            cost = wx * (px - gx) ** 2 + (py - gy) ** 2
+            if cost < best_cost:
+                best_cost = cost
+                best_px, best_py = px, py
+
+        return best_px, best_py
