@@ -18,6 +18,9 @@ class StudioSceneActions:
                 self.held_item = None
                 self.grabbed_via_pinch = False
                 self._held_spawned_fresh = False
+                self._grab_cursor_origin = None
+                self._prev_drag_cursor = None
+                self._carried_surface_items = []
                 self._last_valid_hold_pos = None
                 self.menu_open = False
                 self.active_menu_item = self.scene_items[-1] if self.scene_items else None
@@ -56,6 +59,9 @@ class StudioSceneActions:
         self.held_item = None
         self.grabbed_via_pinch = False
         self._held_spawned_fresh = False
+        self._grab_cursor_origin = None
+        self._prev_drag_cursor = None
+        self._carried_surface_items = []
         self._last_valid_hold_pos = None
         self.dropped_cooldowns.clear()
 
@@ -73,6 +79,9 @@ class StudioSceneActions:
         self.grabbed_at_time = time.time()
         self.grabbed_via_pinch = False
         self._held_spawned_fresh = True
+        self._grab_cursor_origin = cursor_pt
+        self._prev_drag_cursor = cursor_pt
+        self._carried_surface_items = []
         self._last_valid_hold_pos = (float(cloned.pos[0]), float(cloned.pos[1]))
         self.offset_x = 0.0
         self.offset_y = 0.0
@@ -101,6 +110,9 @@ class StudioSceneActions:
         self.held_item = None
         self.grabbed_via_pinch = False
         self._held_spawned_fresh = False
+        self._grab_cursor_origin = None
+        self._prev_drag_cursor = None
+        self._carried_surface_items = []
         self._last_valid_hold_pos = None
         self.trash_dwell_timer.reset()
 
@@ -183,17 +195,22 @@ class StudioSceneActions:
     def spawn_catalog_item(self, card_info, spawn_cursor, w=1280, h=720):
         self.push_undo()
         spawn_pos = self.room.clamp_position(spawn_cursor[0], spawn_cursor[1], w=w, h=h)
+        scale_factor = self.room.get_furniture_scale_factor() if hasattr(self.room, "get_furniture_scale_factor") else 1.0
+        scaled_initial = max(32.0, min(320.0, float(card_info["scale"]) * scale_factor))
         new_item = FurnitureItem(
             card_info["name"],
             card_info["obj_path"],
             initial_pos=spawn_pos,
-            initial_scale=card_info["scale"],
+            initial_scale=scaled_initial,
         )
         self.scene_items.append(new_item)
         self.held_item = new_item
         self.grabbed_at_time = time.time()
         self.grabbed_via_pinch = False
         self._held_spawned_fresh = True
+        self._grab_cursor_origin = spawn_cursor
+        self._prev_drag_cursor = spawn_cursor
+        self._carried_surface_items = []
         self._last_valid_hold_pos = (float(new_item.pos[0]), float(new_item.pos[1]))
         self.offset_x = 0.0
         self.offset_y = 0.0
