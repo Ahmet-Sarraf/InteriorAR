@@ -1,5 +1,6 @@
 """El imleciyle mobilya taşıma ve sahne üzerinde bekleme etkileşimleri."""
 
+import math
 from src.physics import compute_smart_alignment
 
 
@@ -40,14 +41,48 @@ class PointerScene:
 
     def _move_held_item(self, w, h):
         self.trash_dwell_timer.reset()
-        raw_x = self.cursor_pos[0] + self.offset_x
-        raw_y = self.cursor_pos[1] + self.offset_y
+        c_fpos = self.cursor.get_float_pos() if hasattr(self, "cursor") else None
+        fpos = c_fpos if (c_fpos is not None and self.cursor.get_pos() == self.cursor_pos) else self.cursor_pos
+        self._decay_drag_offset(fpos)
+        raw_x = fpos[0] + self.offset_x
+        raw_y = fpos[1] + self.offset_y
         sx, sy, self.active_guides = compute_smart_alignment(
             raw_x, raw_y, self.held_item, self.scene_items, w, h, room=self.room
         )
         self.held_item.pos[0], self.held_item.pos[1] = sx, sy
+        for child, rel_dx, rel_dy in getattr(self, "_carried_surface_items", ()):
+            if child in self.scene_items:
+                child.pos[0] = float(sx) + rel_dx
+                child.pos[1] = float(sy) + rel_dy
         self._last_valid_hold_pos = (float(sx), float(sy))
         self.current_mode = f"TAŞIYOR: {self.held_item.name}"
+
+    def _decay_drag_offset(self, cur_pt=None):
+        """Büyük kenar tutuşlarını veya iki el ölçekleme sonrası oluşan imleç-eşya farkını hareketle yumuşakça sıfırlar."""
+        cur_pt = self.cursor_pos if cur_pt is None else cur_pt
+        if cur_pt is None or self.held_item is None:
+            return
+        if self._prev_drag_cursor is None:
+            self._prev_drag_cursor = cur_pt
+            return
+        step = math.hypot(
+            cur_pt[0] - self._prev_drag_cursor[0],
+            cur_pt[1] - self._prev_drag_cursor[1],
+        )
+        self._prev_drag_cursor = cur_pt
+        if step < 0.5:
+            return
+
+        target_y = float(self.held_item.elevation_px) if self.held_item.is_ceiling_item else 0.0
+        dx_off = self.offset_x
+        dy_off = self.offset_y - target_y
+        mag = math.hypot(dx_off, dy_off)
+        comfort_r = 16.0
+        if mag > comfort_r:
+            blend = min(0.32, step / 75.0)
+            scale = max(comfort_r / mag, 1.0 - blend)
+            self.offset_x = dx_off * scale
+            self.offset_y = target_y + dy_off * scale
 
     def _hover_palette(self, hovered_menu_btn):
         self.current_mode = f"AYAR MENÜSÜ ({self.active_menu_item.name})"
