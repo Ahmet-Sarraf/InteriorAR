@@ -7,17 +7,30 @@ import time
 class PointerInput:
     def process_pointer(self, right_hand, left_hand, tracker, base_bg, w, h):
         self._reset_pointer_frame()
+        now = time.time()
         if right_hand is None or tracker is None:
-            self.was_pinching_prev = False
+            # Sürükleme sırasında kısa süreli (<0.28sn) kamera/takip kaybında eşyayı düşürme
+            if not (
+                self.held_item is not None
+                and self.grabbed_via_pinch
+                and (now - self._last_right_hand_ts) < 0.28
+            ):
+                self.was_pinching_prev = False
             self._right_pinch_streak = 0
+            self._right_release_streak = 0
             self._prev_right_palm = None
+            self._prev_pinch_dist = None
+            if (now - self._last_right_hand_ts) >= 0.28:
+                self._pointing_vec = None
+                self._post_pinch_blend_frames = 0
+                self._palm_speed_ema = 0.0
             self._reset_all_dwell_timers()
             self.drawer.update_gesture(None, {})
             self.drawer.update_scroll(None)
             return
 
-        now = time.time()
-        fingers, is_pinching, pinch_clicked, pinch_released = self._read_pointer(right_hand, tracker)
+        self._last_right_hand_ts = now
+        fingers, is_pinching, pinch_clicked, pinch_released = self._read_pointer(right_hand, tracker, w=w, h=h)
         scaling = self._prepare_pointer_drag(pinch_clicked)
 
         # Çekmece jestini tıklamadan önce işle ki açma/kapatma hareketi sırasında sahnedeki eşya tutulmasın
@@ -48,37 +61,97 @@ class PointerInput:
         self.active_guides = []
         self.hovered_scene_item = None
 
-    def _read_pointer(self, right_hand, tracker):
+    def _read_pointer(self, right_hand, tracker, w=1280, h=720):
         fingers = tracker.get_fingers_up(right_hand)
-        self.cursor_pos = self.cursor.update((right_hand[8][0], right_hand[8][1]))
 
         palm_pt = tracker.get_stable_palm_anchor(right_hand) if hasattr(tracker, "get_stable_palm_anchor") else None
         palm_speed = 0.0
         if palm_pt is not None:
             if self._prev_right_palm is not None:
                 palm_speed = math.hypot(palm_pt[0] - self._prev_right_palm[0], palm_pt[1] - self._prev_right_palm[1])
+                self._palm_speed_ema = 0.55 * palm_speed + 0.45 * self._palm_speed_ema
+            else:
+                self._palm_speed_ema = 0.0
             self._prev_right_palm = palm_pt
 
-        raw_pinching, _, _, _ = tracker.get_pinch(
+        raw_pinching, _, _, pinch_dist = tracker.get_pinch(
             right_hand,
-            threshold_px=42,
-            adaptive=False,
+            threshold_px=36,
+            adaptive=True,
             was_pinching=self.was_pinching_prev,
         )
+        palm_sz = tracker.get_hand_depth_size(right_hand) if hasattr(tracker, "get_hand_depth_size") else 110.0
 
-        # Yalnızca çok hızlı el kaldırma/savurma sırasında sahte çimdik başlangıcını yok say
-        if not self.was_pinching_prev and raw_pinching and palm_speed > 34.0:
+        # Düşük gürültülü eklem köprüsü (5 + 9 ortalaması) + parmak ofseti:
+        # Kemik uzatımının 2x titreşim çarpanını ortadan kaldırır, çimdikte kaymaz ve sola tam uzanır.
+        ix, iy = float(right_hand[8][0]), float(right_hand[8][1])
+        safe_psz = max(25.0, float(palm_sz))
+        kx = 0.5 * (float(right_hand[5][0]) + float(right_hand[9][0]))
+        ky = 0.5 * (float(right_hand[5][1]) + float(right_hand[9][1]))
+        curr_off = (ix - kx, iy - ky)
+
+        pinch_ratio = pinch_dist / safe_psz
+        pinch_closing = (
+            self._prev_pinch_dist is not None
+            and (pinch_dist - self._prev_pinch_dist) < -2.0
+            and pinch_ratio < 0.48
+        )
+        in_pinch = raw_pinching or self.was_pinching_prev or pinch_closing
+        if self._pointing_vec is None:
+            self._pointing_vec = curr_off
+        elif not in_pinch:
+            alpha_off = 0.45 if self._post_pinch_blend_frames > 0 else 0.88
+            if self._post_pinch_blend_frames > 0:
+                self._post_pinch_blend_frames -= 1
+            self._pointing_vec = (
+                (1.0 - alpha_off) * self._pointing_vec[0] + alpha_off * curr_off[0],
+                (1.0 - alpha_off) * self._pointing_vec[1] + alpha_off * curr_off[1],
+            )
+        else:
+            self._post_pinch_blend_frames = 5
+
+        raw_cx = kx + self._pointing_vec[0]
+        raw_cy = ky + self._pointing_vec[1]
+        self._prev_pinch_dist = pinch_dist
+
+        # Canlı kamerada sağ elin göğüs önüne (sola) doğal erişim aralığını tüm ekrana yay
+        if not isinstance(tracker, type):
+            x_min, x_max = w * 0.16, w * 0.88
+            y_min, y_max = h * 0.10, h * 0.84
+            raw_cx = (raw_cx - x_min) / max(1.0, (x_max - x_min)) * w
+            raw_cy = (raw_cy - y_min) / max(1.0, (y_max - y_min)) * h
+            raw_cx = max(0.0, min(float(w - 1), raw_cx))
+            raw_cy = max(0.0, min(float(h - 1), raw_cy))
+
+        self.cursor_pos = self.cursor.update((raw_cx, raw_cy))
+
+        # El sahnede hareket halindeyken (gezdirirken) sahte çimdik başlangıcını yok say
+        if not self.was_pinching_prev and raw_pinching and (palm_speed > 13.5 or self._palm_speed_ema > 15.0):
             raw_pinching = False
 
         if raw_pinching:
             self._right_pinch_streak += 1
+            self._right_release_streak = 0
         else:
             self._right_pinch_streak = 0
+            if self.was_pinching_prev:
+                self._right_release_streak += 1
+            else:
+                self._right_release_streak = 0
 
-        # Tek karelik perspektif kısalmasını elemek için 2 ardışık kararlı çimdik karesi iste
-        is_pinching = self.was_pinching_prev if raw_pinching else False
-        if self._right_pinch_streak >= 2:
-            is_pinching = True
+        if self.was_pinching_prev:
+            if raw_pinching:
+                is_pinching = True
+            elif self.held_item is not None and self.grabbed_via_pinch:
+                on_t = min(42.0, max(18.0, palm_sz * 0.27))
+                off_t = on_t + min(14.0, max(7.0, palm_sz * 0.10))
+                clearly_open = pinch_dist > (off_t * 1.28)
+                is_pinching = False if (clearly_open or self._right_release_streak >= 3) else True
+            else:
+                is_pinching = False
+        else:
+            req_streak = 2 if (palm_speed <= 4.5 and self._palm_speed_ema <= 6.0) else 3
+            is_pinching = self._right_pinch_streak >= req_streak
 
         pinch_clicked = is_pinching and not self.was_pinching_prev
         pinch_released = not is_pinching and self.was_pinching_prev
@@ -92,7 +165,7 @@ class PointerInput:
             is_scaling_active_or_cooldown = False
 
         if self.is_scaling_mode and self.held_item is not None and self.cursor_pos is not None:
-            eff_y = self.held_item.pos[1] - (self.held_item.elevation_px if self.held_item.is_wall_item else 0.0)
+            eff_y = self.held_item.get_visual_anchor_y()
             self.offset_x = self.held_item.pos[0] - self.cursor_pos[0]
             self.offset_y = eff_y - self.cursor_pos[1]
         return is_scaling_active_or_cooldown
@@ -119,7 +192,14 @@ class PointerInput:
 
     def _release_pointer_drag(self, pinch_released, is_scaling_active_or_cooldown):
         if pinch_released and self.held_item is not None and not is_scaling_active_or_cooldown:
-            if self.grabbed_via_pinch and (time.time() - self.grabbed_at_time >= 0.35):
+            drag_dist = 0.0
+            if self._grab_cursor_origin is not None and self.cursor_pos is not None:
+                drag_dist = math.hypot(
+                    self.cursor_pos[0] - self._grab_cursor_origin[0],
+                    self.cursor_pos[1] - self._grab_cursor_origin[1],
+                )
+            held_dur = time.time() - self.grabbed_at_time
+            if self.grabbed_via_pinch and (held_dur >= 0.32 or drag_dist >= 20.0):
                 self.release_held_item(allow_trash=True, cursor_pt=self.cursor_pos)
             else:
                 self.grabbed_via_pinch = False
