@@ -62,14 +62,20 @@ def determine_category(raw_name):
     lower = raw_name.lower()
     if any(k in lower for k in ('chair', 'sofa', 'lounge', 'couch', 'bench', 'stool')):
         return 'Koltuk & Oturma'
-    if 'lamp' in lower:
+    if any(k in lower for k in (
+        'kitchen', 'bathroom', 'bathtub', 'shower', 'toilet', 'washer', 'dryer',
+        'hood', 'toaster', 'oven', 'plate', 'fork', 'knife', 'spoon',
+    )):
+        return 'Mutfak & Banyo'
+    if 'lamp' in lower or 'light' in lower:
         return 'Aydınlatma & Dekor'
-    if any(k in lower for k in ('bed', 'bookcase', 'cabinetbed', 'cabinettelevision', 'coatrack')):
+    if any(k in lower for k in (
+        'bed', 'bookcase', 'bookshelf', 'closet', 'nightstand', 'shelf',
+        'drawer', 'cabinetbed', 'cabinettelevision', 'coatrack',
+    )):
         return 'Yatak & Dolap'
     if any(k in lower for k in ('table', 'desk', 'sidetable')):
         return 'Masa & Çalışma'
-    if any(k in lower for k in ('kitchen', 'bathroom', 'bathtub', 'shower', 'toilet', 'washer', 'dryer', 'hood', 'toaster')):
-        return 'Mutfak & Banyo'
     return 'Aydınlatma & Dekor'
 
 
@@ -78,30 +84,65 @@ def determine_scale(raw_name):
     lower = raw_name.lower()
     if 'lamp' in lower:
         return 78.0 if any(k in lower for k in ('table', 'wall', 'ceiling')) else 142.0
-    if 'cabinetbed' in lower:
+    if 'light' in lower:
+        if 'desk' in lower:
+            return 68.0
+        if any(k in lower for k in ('floor', 'stand')):
+            return 142.0
+        if 'chandelier' in lower:
+            return 132.0
+        if any(k in lower for k in ('icosahedron2', 'ceiling4', 'ceiling5')):
+            return 112.0
+        return 84.0
+    if 'cabinetbed' in lower or 'nightstand' in lower:
         return 75.0
     if 'bed' in lower and 'cabinet' not in lower:
-        return 165.0
+        return 175.0 if 'king' in lower else 165.0
     if any(k in lower for k in ('sofa', 'lounge', 'couch')):
-        return 125.0 if ('chair' in lower or 'ottoman' in lower) else 155.0
+        if any(k in lower for k in ('chair', 'ottoman', 'small')) or lower == 'fpsofa':
+            return 125.0
+        if any(k in lower for k in ('large', 'long', 'couchl')):
+            return 165.0
+        return 150.0
     if 'table' in lower or 'desk' in lower:
-        return 115.0 if ('coffee' in lower or 'side' in lower) else 138.0
+        if 'roundsmall' in lower or 'coffee' in lower or 'side' in lower:
+            return 108.0
+        return 142.0
     if any(k in lower for k in ('chair', 'stool', 'bench')):
         return 122.0
-    if any(k in lower for k in (
-        'plantsmall', 'pillow', 'radio', 'toaster', 'laptop', 'computer',
-        'books', 'bear', 'speakersmall', 'blender', 'coffeemachine', 'microwave', 'wallclock'
-    )):
-        return 72.0
-    if 'wallpainting' in lower:
-        return 108.0
+    if any(k in lower for k in ('computermouse', 'fork', 'knife', 'spoon')):
+        return 34.0
+    if any(k in lower for k in ('plate', 'toiletpaper')):
+        return 42.0
+    if lower == 'books' or any(k in lower for k in ('plantsmall', 'speakersmall', 'toaster', 'blender', 'radio', 'bear', 'houseplant8')):
+        return 52.0
+    if any(k in lower for k in ('coffeemachine', 'pillow', 'computerkeyboard', 'vase')):
+        return 60.0
+    if any(k in lower for k in ('laptop', 'computer', 'microwave', 'wallclock', 'towel')):
+        return 68.0
+    if 'curtains' in lower:
+        return 162.0 if 'double' in lower else 138.0
+    if 'fireplace' in lower:
+        return 155.0
+    if 'wallpainting' in lower or 'mirror' in lower:
+        return 104.0
+    if 'uhikitchen' in lower:
+        return 145.0
     if any(k in lower for k in ('sink', 'toilet', 'trashcan', 'cardboard')):
         return 98.0
     if 'television' in lower:
         return 108.0
-    if any(k in lower for k in ('bookcase', 'cabinet', 'wardrobe', 'fridge', 'shower', 'bathtub')):
+    if 'shelfsmall' in lower:
+        return 118.0
+    if 'drawer' in lower and 'kitchen' not in lower:
+        return 126.0
+    if any(k in lower for k in ('closet', 'bookcase', 'bookshelf', 'shelflarge', 'shelf1', 'shelf2')):
+        return 154.0
+    if any(k in lower for k in ('cabinet', 'wardrobe', 'fridge', 'shower', 'bathtub', 'oven', 'washingmachine')):
         return 145.0
-    if 'rug' in lower:
+    if any(k in lower for k in ('houseplant', 'fpplant')):
+        return 112.0
+    if 'rug' in lower or 'carpet' in lower:
         return 95.0 if 'doormat' in lower else 210.0
     return 130.0
 
