@@ -4,6 +4,7 @@ Google MediaPipe Tasks Vision HandLandmarker (VIDEO modu) ile çift el takibi,
 21 eklem noktasının çıkarımı ve Schmitt tetikleyicili çimdik (pinch) algılamasını sağlar.
 """
 
+import math
 import os
 import time
 import cv2
@@ -55,6 +56,9 @@ class HandTracker:
         self._last_ts_ms = 0
         self._prev_right_palm = None
         self._prev_left_palm = None
+        self._prev_right_ts = 0.0
+        self._prev_left_ts = 0.0
+        self._single_flip_streak = 0
 
     def process(self, frame_bgr):
         """BGR OpenCV karesini MediaPipe Tasks Vision VIDEO modunda işler."""
@@ -74,7 +78,7 @@ class HandTracker:
 
         if self.results and self.results.hand_landmarks:
             for hand_landmarks in self.results.hand_landmarks:
-                landmarks = [(int(lm.x * w), int(lm.y * h), lm.z) for lm in hand_landmarks]
+                landmarks = [(float(lm.x * w), float(lm.y * h), float(lm.z)) for lm in hand_landmarks]
                 hands_list.append(landmarks)
 
         return hands_list
@@ -86,17 +90,20 @@ class HandTracker:
         önceki karedeki avuç içi konumlarının sürekliliğini kullanır.
         """
         h, w = frame_shape[:2]
-        if not self.results or not self.results.hand_landmarks:
+        now_s = time.monotonic()
+        if self._prev_right_palm is not None and (now_s - self._prev_right_ts) > 0.40:
             self._prev_right_palm = None
+        if self._prev_left_palm is not None and (now_s - self._prev_left_ts) > 0.40:
             self._prev_left_palm = None
-            return None, None
 
+        if not self.results or not self.results.hand_landmarks:
+            return None, None
 
         parsed = self._parse_detected_hands(w, h)
         if len(parsed) >= 2:
-            return self._assign_two_hands(parsed)
+            return self._assign_two_hands(parsed, now_s)
         if parsed:
-            return self._assign_one_hand(parsed[0], w)
+            return self._assign_one_hand(parsed[0], w, now_s)
         return None, None
 
     def _parse_detected_hands(self, w, h):
@@ -104,7 +111,7 @@ class HandTracker:
         handedness_list = getattr(self.results, "handedness", None) or []
 
         for idx, hand_landmarks in enumerate(self.results.hand_landmarks):
-            landmarks = [(int(lm.x * w), int(lm.y * h), lm.z) for lm in hand_landmarks]
+            landmarks = [(float(lm.x * w), float(lm.y * h), float(lm.z)) for lm in hand_landmarks]
             palm_x = 0.5 * (landmarks[0][0] + landmarks[9][0])
             palm_y = 0.5 * (landmarks[0][1] + landmarks[9][1])
 
@@ -128,7 +135,9 @@ class HandTracker:
             })
         return parsed
 
-    def _assign_two_hands(self, parsed):
+    def _assign_two_hands(self, parsed, now_s=None):
+        now_s = time.monotonic() if now_s is None else now_s
+        self._single_flip_streak = 0
         assigned_two = False
         h0, h1 = parsed[0], parsed[-1]
         if len(parsed) == 2 and self._prev_left_palm is not None and self._prev_right_palm is not None:
@@ -166,12 +175,16 @@ class HandTracker:
         right_hand = right_info["landmarks"]
         self._prev_left_palm = left_info["palm"]
         self._prev_right_palm = right_info["palm"]
+        self._prev_left_ts = now_s
+        self._prev_right_ts = now_s
         return right_hand, left_hand
 
-    def _assign_one_hand(self, h_info, w):
+    def _assign_one_hand(self, h_info, w, now_s=None):
+        now_s = time.monotonic() if now_s is None else now_s
         right_hand = left_hand = None
         px, py = h_info["palm"]
-        assigned = h_info["mp_label"]
+        mp_label = h_info["mp_label"]
+        mp_score = h_info["mp_score"]
 
         d_right = (
             float(np.hypot(px - self._prev_right_palm[0], py - self._prev_right_palm[1]))
@@ -182,30 +195,47 @@ class HandTracker:
             if self._prev_left_palm is not None else 9999.0
         )
 
-        if d_right < 135.0 and d_right < d_left:
-            assigned = "RIGHT"
-        elif d_left < 135.0 and d_left < d_right:
-            assigned = "LEFT"
-        elif assigned is None:
-            assigned = "RIGHT" if px >= (w * 0.45) else "LEFT"
+        if d_right < 210.0 and d_right < d_left:
+            if mp_label == "LEFT" and mp_score >= 0.94:
+                self._single_flip_streak += 1
+            else:
+                self._single_flip_streak = 0
+            assigned = "LEFT" if self._single_flip_streak >= 4 else "RIGHT"
+        elif d_left < 175.0 and d_left < d_right:
+            if mp_label == "RIGHT" and mp_score >= 0.85:
+                self._single_flip_streak += 1
+            else:
+                self._single_flip_streak = 0
+            assigned = "RIGHT" if self._single_flip_streak >= 2 else "LEFT"
+        else:
+            self._single_flip_streak = 0
+            assigned = mp_label if mp_label is not None else ("RIGHT" if px >= (w * 0.42) else "LEFT")
 
         if assigned == "RIGHT":
             right_hand = h_info["landmarks"]
             self._prev_right_palm = (px, py)
+            self._prev_right_ts = now_s
             self._prev_left_palm = None
         else:
             left_hand = h_info["landmarks"]
             self._prev_left_palm = (px, py)
+            self._prev_left_ts = now_s
             self._prev_right_palm = None
         return right_hand, left_hand
 
-    def draw_landmarks(self, frame, hands=None):
+    def draw_landmarks(self, frame, hands=None, source_shape=None):
         """Sağ ve sol el iskeletlerini görev renkleriyle (turkuaz/mor) kare üzerine çizer."""
         if not self.results or not self.results.hand_landmarks:
             return
 
         h, w = frame.shape[:2]
         right_hand, left_hand = hands if hands is not None else self.get_separated_hands((h, w))
+        if source_shape is not None and hands is not None:
+            sh, sw = source_shape[:2]
+            sx = float(w) / max(1.0, float(sw))
+            sy = float(h) / max(1.0, float(sh))
+        else:
+            sx, sy = 1.0, 1.0
 
         for _, hand_pts, bone_col, tag in [
             ("RIGHT", right_hand, (0, 220, 255), "SAĞ EL (Tut/Taşı)"),
@@ -213,7 +243,7 @@ class HandTracker:
         ]:
             if hand_pts is None:
                 continue
-            pts = [(pt[0], pt[1]) for pt in hand_pts]
+            pts = [(int(round(pt[0] * sx)), int(round(pt[1] * sy))) for pt in hand_pts]
 
             for start_idx, end_idx in self.HAND_CONNECTIONS:
                 cv2.line(frame, pts[start_idx], pts[end_idx], bone_col, 2, lineType=cv2.LINE_AA)
@@ -282,24 +312,43 @@ class HandTracker:
         if not landmarks or len(landmarks) < 21:
             return False, 0, 0, 9999
 
-        thumb_tip = np.array(landmarks[4][:2])
-        index_tip = np.array(landmarks[8][:2])
+        thumb_tip = np.array(landmarks[4][:2], dtype=np.float32)
+        index_tip = np.array(landmarks[8][:2], dtype=np.float32)
         dist = float(np.linalg.norm(thumb_tip - index_tip))
+        center = (thumb_tip + index_tip) * 0.5
 
         if adaptive:
             palm_sz = HandTracker.get_hand_depth_size(landmarks)
             if palm_sz < 20.0:
-                center = (thumb_tip + index_tip) / 2
                 return False, int(center[0]), int(center[1]), dist
-            on_thresh = min(38.0, max(18.0, palm_sz * 0.26))
-            off_thresh = on_thresh + min(10.0, max(6.0, palm_sz * 0.08))
+
+            # Düz açık elin kameraya yan (profil) dönmesiyle oluşan sahte 2B çakışmaları ele
+            if not was_pinching:
+                w0 = np.array(landmarks[0][:2], dtype=np.float32)
+                t12 = np.array(landmarks[12][:2], dtype=np.float32)
+                t16 = np.array(landmarks[16][:2], dtype=np.float32)
+                if (
+                    float(np.linalg.norm(index_tip - w0)) > palm_sz * 1.15
+                    and float(np.linalg.norm(t12 - w0)) > palm_sz * 1.18
+                    and float(np.linalg.norm(t16 - w0)) > palm_sz * 1.12
+                    and float(np.linalg.norm(index_tip - t12)) < palm_sz * 0.26
+                ):
+                    return False, int(center[0]), int(center[1]), dist
+
+            # Kameraya doğru parmak uzatıldığında oluşan 3B perspektif kısalmasını telafi et
+            dz_norm = abs(float(landmarks[4][2]) - float(landmarks[8][2])) if len(landmarks[4]) >= 3 else 0.0
+            dz_excess = max(0.0, dz_norm * 960.0 - palm_sz * 0.38)
+            eff_dist = math.hypot(dist, dz_excess * 0.75)
+
+            on_thresh = min(42.0, max(18.0, palm_sz * 0.27))
+            off_thresh = on_thresh + min(14.0, max(7.0, palm_sz * 0.10))
         else:
+            eff_dist = dist
             on_thresh = float(threshold_px)
             off_thresh = float(threshold_px) + 8.0
 
         eff_thresh = off_thresh if was_pinching else on_thresh
-        is_pinching = (dist < eff_thresh)
-        center = (thumb_tip + index_tip) / 2
+        is_pinching = (eff_dist < eff_thresh)
         return is_pinching, int(center[0]), int(center[1]), dist
 
     @staticmethod
@@ -308,5 +357,5 @@ class HandTracker:
         if not landmarks or len(landmarks) < 21:
             return True
         palm_sz = HandTracker.get_hand_depth_size(landmarks)
-        on_thresh = min(38.0, max(18.0, palm_sz * 0.26))
+        on_thresh = min(42.0, max(18.0, palm_sz * 0.27))
         return float(pinch_dist) >= on_thresh
