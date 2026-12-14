@@ -75,6 +75,48 @@ class TestCatalogAndHistory(unittest.TestCase):
                 f.write("{corrupt json")
             self.assertIsNone(hist.load_from_disk(MODELS_DIR))
 
+    def test_per_room_save_paths_are_isolated(self):
+        chair = FurnitureItem("Modern Berjer", os.path.join(MODELS_DIR, "chairModernCushion.obj"), initial_pos=(640, 440), initial_scale=135.0)
+        sink = FurnitureItem("Banyo Lavabosu", os.path.join(MODELS_DIR, "bathroomSink.obj"), initial_pos=(640, 440), initial_scale=120.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hist_std = SceneHistory(base_dir=tmp, room_id="standart")
+            hist_bath = SceneHistory(base_dir=tmp, room_id="banyo")
+            self.assertTrue(hist_std.default_save_path.endswith("kayitli_oda.json"))
+            self.assertTrue(hist_bath.default_save_path.endswith("kayitli_banyo.json"))
+
+            hist_std.save_to_disk([chair], room=VirtualRoom("standart"))
+            hist_bath.save_to_disk([sink], room=VirtualRoom("banyo"))
+
+            self.assertTrue(SceneHistory.has_saved_design(tmp, "standart"))
+            self.assertTrue(SceneHistory.has_saved_design(tmp, "banyo"))
+            self.assertFalse(SceneHistory.has_saved_design(tmp, "mutfak"))
+
+            loaded_std = hist_std.load_from_disk(MODELS_DIR)
+            loaded_bath = hist_bath.load_from_disk(MODELS_DIR)
+            self.assertEqual(loaded_std[0].name, "Modern Berjer")
+            self.assertEqual(loaded_bath[0].name, "Banyo Lavabosu")
+
+    def test_imported_asset_packs_catalog_thumbnails_and_physics(self):
+        cat = AssetCatalog(assets_dir=ASSETS_DIR)
+        ids = {it["id"]: it for it in cat.all_items}
+        self.assertGreaterEqual(len(cat.all_items), 245)
+
+        # Örnek yeni modellerin katalog, Türkçe isim ve 2B ikon doğrulaması
+        for aid in ("fpCloset2", "fpBookCaseBooks", "uhiFireplace", "uhiCouchL", "uhiLightChandelier", "uhiCurtainsDouble", "uhiCarpet1"):
+            self.assertIn(aid, ids)
+            self.assertIsNotNone(cat.get_thumbnail(ids[aid]))
+
+        # Fizik ve katman sınıflandırmaları doğru olmalı
+        self.assertTrue(FurnitureItem("Halı", ids["uhiCarpet1"]["obj_path"]).is_floor_item)
+        self.assertTrue(FurnitureItem("Avize", ids["uhiLightChandelier"]["obj_path"]).is_ceiling_item)
+        self.assertTrue(FurnitureItem("Perde", ids["uhiCurtainsDouble"]["obj_path"]).is_wall_item)
+        self.assertTrue(FurnitureItem("Vazo", ids["fpVase"]["obj_path"]).is_tabletop_item)
+        self.assertFalse(FurnitureItem("Kitaplık", ids["fpBookCaseBooks"]["obj_path"]).is_tabletop_item)
+        self.assertFalse(FurnitureItem("Raf", ids["uhiBookshelf"]["obj_path"]).is_tabletop_item)
+        self.assertEqual(ids["fpBookCaseBooks"]["scale"], 154.0)
+        self.assertEqual(ids["uhiBookshelf"]["scale"], 154.0)
+
 
 if __name__ == "__main__":
     unittest.main()
