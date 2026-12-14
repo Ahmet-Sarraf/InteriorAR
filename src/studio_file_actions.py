@@ -5,7 +5,7 @@ import os
 
 class StudioFileActions:
     def _action_save(self):
-        save_path = self.history.save_to_disk(self.scene_items)
+        save_path = self.history.save_to_disk(self.scene_items, room=self.room)
         rel_path = os.path.relpath(save_path, self.base_dir)
         self.set_status(
             f"KAYDEDİLDİ: '{rel_path}' dosyasına kaydedildi ({len(self.scene_items)} eşya).",
