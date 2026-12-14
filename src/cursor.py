@@ -59,7 +59,7 @@ class AirCursor:
     Durumlar: DEFAULT (Normal), HOVER (Üzerinde), GRAB (Çimdik), HOLDING (Taşıma), DWELL (Bekleme).
     """
 
-    def __init__(self, min_cutoff=1.25, beta=0.018):
+    def __init__(self, min_cutoff=1.18, beta=0.022):
         self.x = None
         self.y = None
         self.state = "DEFAULT"
@@ -76,13 +76,19 @@ class AirCursor:
         rx, ry = raw_point
         self.x = self._filter_x.filter(rx, now)
         self.y = self._filter_y.filter(ry, now)
-        return (int(self.x), int(self.y))
+        return (int(round(self.x)), int(round(self.y)))
 
     def get_pos(self):
         """Son filtrelenmiş imleç konumunu (x, y) tam sayı demeti olarak döner."""
         if self.x is None or self.y is None:
             return None
-        return (int(self.x), int(self.y))
+        return (int(round(self.x)), int(round(self.y)))
+
+    def get_float_pos(self):
+        """Alt-piksel (sub-pixel) akıcı mobilya sürüklemesi için kayan noktalı (x, y) imleç konumunu döner."""
+        if self.x is None or self.y is None:
+            return None
+        return (float(self.x), float(self.y))
 
     def draw(self, frame, state="DEFAULT", progress=0.0, holding_item_name=None):
         """Duruma göre şekil değiştiren imleci ve bekleme ilerleme halkasını çizer."""
