@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 from src.furniture import FurnitureItem, render_scene_items
 from src.room import VirtualRoom
+from src.scene_render import pick_scene_item_at_point
 
 
 MODELS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "assets", "models"))
@@ -21,6 +22,12 @@ class TestFurniture(unittest.TestCase):
             self.assertTrue(tv.is_tabletop_item, fname)
             self.assertFalse(tv.is_surface_provider, fname)
             self.assertEqual(tv.render_layer, 2)
+
+        desk_chair = FurnitureItem("Çalışma Koltuğu", os.path.join(MODELS_DIR, "chairDesk.obj"))
+        self.assertFalse(desk_chair.is_surface_provider)
+
+        kitchen_cab = FurnitureItem("Mutfak Alt Dolabı", os.path.join(MODELS_DIR, "kitchenCabinet.obj"))
+        self.assertTrue(kitchen_cab.is_surface_provider)
 
     def test_wall_and_floor_classifications(self):
         for fname in ("wallClock.obj", "wallPainting.obj", "lampWall.obj", "bathroomMirror.obj", "kitchenCabinetUpper.obj"):
@@ -98,6 +105,37 @@ class TestFurniture(unittest.TestCase):
         render_scene_items(bright, [clock])
         cx1, cy1, cx2, cy2 = clock.bounding_box
         self.assertTrue(np.all(bright[cy2 + 2:cy2 + 16, cx1:cx2] == 240))
+
+    def test_3d_pick_selects_chair_in_front_and_behind_table_accurately(self):
+        room = VirtualRoom()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rug = FurnitureItem("Halı", os.path.join(MODELS_DIR, "rugRectangle.obj"), initial_pos=(640, 465), initial_scale=210.0)
+        table = FurnitureItem("Masa", os.path.join(MODELS_DIR, "table.obj"), initial_pos=(640, 450), initial_scale=138.0)
+        # Ön sandalye: pos[1]=430 < table.pos[1]=450 olsa bile zeminde masanın önündedir!
+        front_chair = FurnitureItem("Ön Sandalye", os.path.join(MODELS_DIR, "chair.obj"), initial_pos=(655, 430), initial_scale=122.0)
+        # Arka sandalye: masanın arkasında, ancak sırtlığı masa tablasının üstünden görünür
+        back_chair = FurnitureItem("Arka Sandalye", os.path.join(MODELS_DIR, "chair.obj"), initial_pos=(620, 395), initial_scale=122.0)
+        laptop = FurnitureItem("Laptop", os.path.join(MODELS_DIR, "laptop.obj"), initial_pos=(615, 435), initial_scale=68.0)
+        laptop.elevation_px = table.get_surface_height_px()
+
+        items = [rug, table, front_chair, back_chair, laptop]
+        render_scene_items(frame, items, hovered_item=front_chair, room=room)
+
+        # 1. Masanın önündeki sandalyenin gövdesi/oturma yeri Masanın 2B kutusu içinde olsa da Ön Sandalye seçilmeli
+        self.assertIs(pick_scene_item_at_point(items, (655, 435), room=room), front_chair)
+        self.assertIs(pick_scene_item_at_point(items, (655, 415), room=room), front_chair)
+
+        # 2. Masanın arkasındaki sandalyenin masa tablasından ve laptoptan yukarı taşan sırtlığı seçilebilmeli
+        self.assertIs(pick_scene_item_at_point(items, (635, 344), room=room), back_chair)
+
+        # 3. Masanın üzerindeki laptop doğrudan seçilebilmeli, yanındaki boş masa tablası Masayı seçmeli
+        self.assertIs(pick_scene_item_at_point(items, (615, int(435 - laptop.elevation_px)), room=room), laptop)
+        self.assertIs(pick_scene_item_at_point(items, (590, 442), room=room), table)
+
+        # 4. Masanın 2B dikdörtgen kutusunun boş üst köşesinde Masa seçilmemeli; bacaklar arasındaki zeminde Halı seçilmeli
+        tx1, ty1, _, _ = table.bounding_box
+        self.assertIsNone(pick_scene_item_at_point([rug, table], (tx1 + 4, ty1 + 4), room=room))
+        self.assertIs(pick_scene_item_at_point([rug, table], (695, 440), room=room), rug)
 
 
 if __name__ == "__main__":
