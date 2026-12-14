@@ -1,6 +1,7 @@
 """3B stüdyo çizim sırası ve ekran üstü katmanları."""
 
 import time
+import cv2
 from src.furniture import render_scene_items
 from src.physics import update_scene_physics
 from src.ui import UIOverlay
@@ -56,11 +57,15 @@ class StudioRender:
         self.drawer.draw(display_frame, cursor_pos=self.cursor_pos)
 
         if self.left_ctrl_pt is not None and self.target_scale_item is not None and not self.drawer.is_open:
+            target_vis_pos = (
+                float(self.target_scale_item.pos[0]),
+                float(self.target_scale_item.pos[1]) - float(self.target_scale_item.elevation_px),
+            )
             UIOverlay.draw_left_hand_controller(
                 display_frame,
                 self.left_ctrl_pt,
                 is_active=self.is_scaling_mode,
-                item_pos=self.target_scale_item.pos,
+                item_pos=target_vis_pos,
                 scale_val=self.target_scale_item.scale,
                 rot_y=self.target_scale_item.rotation_y,
                 item_name=self.target_scale_item.name,
@@ -83,8 +88,8 @@ class StudioRender:
     def _render_camera_feedback(self, display_frame, proc_frame, tracker, hands):
         w = display_frame.shape[1]
         if tracker is not None and proc_frame is not None:
-            pip_view = proc_frame.copy()
-            tracker.draw_landmarks(pip_view, hands=hands)
+            pip_view = cv2.resize(proc_frame, (360, 230), interpolation=cv2.INTER_LINEAR)
+            tracker.draw_landmarks(pip_view, hands=hands, source_shape=display_frame.shape[:2])
             UIOverlay.draw_pip_camera(display_frame, pip_view, pos=(w - 195, 52), size=(180, 115), clahe_active=self.clahe_applied)
 
     def _render_cursor(self, display_frame):
