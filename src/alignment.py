@@ -5,6 +5,7 @@ import numpy as np
 
 # 3B stüdyo uzayındaki 4 dik (ortogonal) oda duvarı açısı:
 ROOM_WALL_ANGLES = (35.0, 125.0, 215.0, 305.0)
+AUTO_WALL_MOUNT_KEYWORDS = ("television", "computerscreen", "speaker")
 
 
 def get_nearest_wall_angle(curr_angle):
@@ -53,13 +54,17 @@ def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, room=Non
     if mounted is not None:
         return mounted
 
+    on_surface = _align_tabletop_on_surface(raw_x, raw_y, held_item, scene_items)
+    if on_surface is not None:
+        return on_surface
+
     margin_u, margin_v = get_item_wall_margins_uv(held_item, room)
     if room is not None:
         raw_x, raw_y = room.clamp_position(
             raw_x, raw_y, w=w, h=h, ground_offset_y=ground_off, margin_u=margin_u, margin_v=margin_v
         )
 
-    snap_thresh = 6.0
+    snap_thresh = 3.5
     snapped_x, snapped_y, snap_target_x, snap_target_y = _snap_to_neighbors(
         raw_x, raw_y, held_item, scene_items, snap_thresh
     )
@@ -83,16 +88,18 @@ def _align_wall_item(raw_x, raw_y, held_item, room, ground_off, w, h):
         and not held_item.is_ceiling_item
     ):
         if held_item.is_tabletop_item and not held_item._default_wall_item:
-            u_raw, v_raw = room.screen_to_room_uv(raw_x, raw_y + ground_off, w=w, h=h)
-            bx, bz = room.get_back_wall_signs()
-            wall_push = max(-bx * u_raw, -bz * v_raw)
-            if wall_push > 0.56:
-                held_item.is_wall_item = True
-                held_item._auto_wall_mounted = True
-            elif getattr(held_item, "_auto_wall_mounted", False) and wall_push <= 0.48:
-                held_item.is_wall_item = False
-                held_item._auto_wall_mounted = False
-                held_item.elevation_px = 0.0
+            can_auto_mount = any(k in held_item.asset_id for k in AUTO_WALL_MOUNT_KEYWORDS)
+            if can_auto_mount or getattr(held_item, "_auto_wall_mounted", False):
+                u_raw, v_raw = room.screen_to_room_uv(raw_x, raw_y + ground_off, w=w, h=h)
+                bx, bz = room.get_back_wall_signs()
+                wall_push = max(-bx * u_raw, -bz * v_raw)
+                if can_auto_mount and wall_push > 0.62:
+                    held_item.is_wall_item = True
+                    held_item._auto_wall_mounted = True
+                elif getattr(held_item, "_auto_wall_mounted", False) and wall_push <= 0.48:
+                    held_item.is_wall_item = False
+                    held_item._auto_wall_mounted = False
+                    held_item.elevation_px = 0.0
 
         if held_item.is_wall_item:
             dims = getattr(held_item.model, "dimensions", (0.6, 0.6, 0.3))
@@ -116,6 +123,62 @@ def _align_wall_item(raw_x, raw_y, held_item, room, ground_off, w, h):
     return None
 
 
+def _align_tabletop_on_surface(vis_x, vis_y, held_item, scene_items):
+    """
+    Masaüstü eşyaları (kitap, laptop, lamba, kahve makinesi, TV, yastık vb.) imlecin ekrandaki
+    görsel konumuna göre doğrudan masa/sehpa/tezgah/yatak üst yüzeyine sıfır havada kalmayla oturtur.
+    """
+    if held_item is None or not held_item.is_tabletop_item or held_item.is_wall_item:
+        return None
+
+    it_ground_off = held_item.get_ground_offset_y(pitch_deg=16.0)
+    best_surf = None
+    best_dist = float("inf")
+
+    for surf in scene_items:
+        if surf is held_item or not getattr(surf, "is_surface_provider", False):
+            continue
+        tx1, ty1, tx2, ty2 = surf.get_top_surface_rect(pitch_deg=16.0)
+        if (tx1 - 18.0 <= vis_x <= tx2 + 18.0) and (ty1 - it_ground_off - 16.0 <= vis_y <= ty2 + 16.0):
+            tcx = 0.5 * (tx1 + tx2)
+            tcy = 0.5 * (ty1 + ty2)
+            dist = math.hypot(float(vis_x) - tcx, (float(vis_y) + 0.4 * it_ground_off) - tcy)
+            if dist < best_dist:
+                best_dist = dist
+                best_surf = surf
+
+    if best_surf is None:
+        held_item.elevation_px = 0.0
+        return None
+
+    tx1, ty1, tx2, ty2 = best_surf.get_top_surface_rect(pitch_deg=16.0)
+    surf_h = best_surf.get_surface_height_px(pitch_deg=16.0)
+    tcx = 0.5 * (tx1 + tx2)
+    tcy = 0.5 * (ty1 + ty2)
+
+    in_pad_x = min(12.0, 0.14 * max(1.0, tx2 - tx1))
+    in_pad_y = min(3.5, 0.14 * max(1.0, ty2 - ty1))
+    contact_x = max(tx1 + in_pad_x, min(tx2 - in_pad_x, float(vis_x)))
+    contact_y = max(ty1 + in_pad_y, min(ty2 - in_pad_y, float(vis_y) + 0.35 * it_ground_off))
+
+    if abs(contact_x - tcx) <= 3.5:
+        contact_x = tcx
+    if abs(contact_y - tcy) <= 3.5:
+        contact_y = tcy
+
+    held_item.elevation_px = surf_h
+    pos_x = contact_x
+    pos_y = contact_y - it_ground_off + surf_h
+    guides = [{
+        "type": "ruler",
+        "from": (contact_x, contact_y),
+        "to": (tcx, tcy),
+        "is_wall": False,
+        "label": f"{best_surf.name} Üzerinde",
+    }]
+    return float(pos_x), float(pos_y), guides
+
+
 def _snap_to_neighbors(raw_x, raw_y, held_item, scene_items, snap_thresh):
     snapped_x = float(raw_x)
     snapped_y = float(raw_y)
@@ -125,7 +188,7 @@ def _snap_to_neighbors(raw_x, raw_y, held_item, scene_items, snap_thresh):
     snap_target_y = None
 
     for other in scene_items:
-        if other is held_item or other.is_floor_item:
+        if other is held_item or other.is_floor_item or (other.is_tabletop_item and other.elevation_px > 5.0):
             continue
         ox, oy = float(other.pos[0]), float(other.pos[1])
         if float(np.hypot(raw_x - ox, raw_y - oy)) > 280.0:
@@ -157,10 +220,10 @@ def _snap_to_room_walls(snapped_x, snapped_y, held_item, room, ground_off, margi
     if (near_v_neg or near_v_pos or near_u_pos or near_u_neg) and not held_item.is_tabletop_item:
         target_rot = get_nearest_wall_angle(held_item.rotation_y)
         rot_diff = ((target_rot - held_item.rotation_y + 180.0) % 360.0) - 180.0
-        if abs(rot_diff) <= 2.5:
+        if abs(rot_diff) <= 2.0:
             held_item.rotation_y = target_rot
         else:
-            held_item.rotation_y = (held_item.rotation_y + 0.42 * rot_diff) % 360.0
+            held_item.rotation_y = (held_item.rotation_y + 0.26 * rot_diff) % 360.0
 
         margin_u, margin_v = get_item_wall_margins_uv(held_item, room)
         snapped_x, snapped_y = room.clamp_position(
