@@ -25,6 +25,23 @@ class TestVirtualRoom(unittest.TestCase):
         self.assertGreaterEqual(v, -0.50)
         self.assertLessEqual(v, 0.50)
 
+    def test_clamp_position_preserves_hand_horizontal_alignment_along_walls(self):
+        room = VirtualRoom()
+        # El sol arka (pencere) duvarın üzerinde gezdirilirken mobilya yatayda elin altında kalmalı (200px sağa kaçmamalı)
+        for hand_x in (280.0, 420.0, 560.0):
+            sx, sy = room.clamp_position(hand_x, 300.0, ground_offset_y=35.0)
+            self.assertLess(abs(sx - hand_x), 30.0)
+            u, v = room.screen_to_room_uv(sx, sy + 35.0)
+            self.assertGreaterEqual(u, -0.45)
+            self.assertLessEqual(u, 0.45)
+            self.assertGreaterEqual(v, -0.45)
+            self.assertLessEqual(v, 0.45)
+
+        # El sağ arka (kapı) duvarın üzerinde gezdirilirken de yatay hiza korunmalı
+        for hand_x in (820.0, 960.0):
+            sx, sy = room.clamp_position(hand_x, 320.0, ground_offset_y=35.0)
+            self.assertLess(abs(sx - hand_x), 30.0)
+
     def test_screen_to_wall_mount_covers_both_back_walls(self):
         room = VirtualRoom()
         _, _, elev_l, rot_l, _, _, _, h_l = room.screen_to_wall_mount(460, 290, item_scale=80.0)
@@ -65,6 +82,45 @@ class TestVirtualRoom(unittest.TestCase):
         low_sofa.pos[0] = wx_p
         low_sofa.pos[1] = wy_p - low_sofa.get_ground_offset_y()
         self.assertIsNone(room.check_item_architectural_obstruction(low_sofa))
+
+    def test_all_six_room_presets_render_uniquely_and_calibrate_metrics(self):
+        presets = VirtualRoom.get_presets()
+        self.assertEqual(
+            [p["id"] for p in presets],
+            ["standart", "orta_salon", "yatak_odasi", "calisma_odasi", "mutfak", "banyo"],
+        )
+
+        canvases = {}
+        for p in presets:
+            room = VirtualRoom(room_id=p["id"])
+            self.assertEqual(room.room_id, p["id"])
+            canvas = room.get_studio_canvas(1280, 720)
+            self.assertEqual(canvas.shape, (720, 1280, 3))
+            canvases[p["id"]] = canvas
+
+            # Her odada 3B <-> 2B dönüşüm çift yönlü ve kapı/pencere bölgeleri geçerli olmalı
+            sx, sy = room.room_uv_to_screen(0.15, -0.20)
+            u2, v2 = room.screen_to_room_uv(sx, sy)
+            self.assertAlmostEqual(u2, 0.15, places=3)
+            self.assertAlmostEqual(v2, -0.20, places=3)
+
+            door = room.get_door_uv_zone()
+            win = room.get_window_uv_zone()
+            self.assertLess(door["v_min"], door["v_max"])
+            self.assertLess(win["u_min"], win["u_max"])
+            self.assertLess(win["sill_ratio"], win["top_ratio"])
+
+        # Küçük odalar (banyo/çalışma) varsayılan büyük salondan daha yüksek piksel/metre oranına sahip olmalı
+        default_room = VirtualRoom("standart")
+        bath_room = VirtualRoom("banyo")
+        self.assertGreater(bath_room.get_px_per_meter(), default_room.get_px_per_meter())
+        self.assertGreater(bath_room.get_furniture_scale_factor(), 1.0)
+        self.assertAlmostEqual(default_room.get_furniture_scale_factor(), 1.0, places=3)
+
+        # Her oda görsel olarak birbirinden farklı olmalı
+        self.assertGreater(float(abs(canvases["standart"].astype(int) - canvases["mutfak"].astype(int)).mean()), 3.0)
+        self.assertGreater(float(abs(canvases["yatak_odasi"].astype(int) - canvases["banyo"].astype(int)).mean()), 3.0)
+        self.assertGreater(float(abs(canvases["orta_salon"].astype(int) - canvases["calisma_odasi"].astype(int)).mean()), 3.0)
 
 
 if __name__ == "__main__":
