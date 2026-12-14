@@ -7,11 +7,14 @@ class RoomArchitecture:
     def get_door_uv_zone(self):
         """-X duvarındaki kapının 90 cm açılma alanı için normalize (u, v) bölgesini döner."""
         sz = self.current_size
+        door_cfg = getattr(self, "current_door", None) or {}
         w_m = max(1.0, float(sz["w_m"]))
         d = max(1.0, float(sz["d"]))
-        swing_u = min(0.28, 0.95 / w_m)
-        v_min = max(-0.48, 0.5 - (1.35 / d))
-        v_max = min(0.48, 0.5 - (0.38 / d))
+        z_far = float(door_cfg.get("z_far", 1.35))
+        z_near = float(door_cfg.get("z_near", 0.38))
+        swing_u = min(0.30, 0.95 / w_m)
+        v_min = max(-0.48, 0.5 - (z_far / d))
+        v_max = min(0.48, 0.5 - (z_near / d))
         return {
             "u_min": 0.5 - swing_u,
             "u_max": 0.5,
@@ -21,18 +24,24 @@ class RoomArchitecture:
         }
 
     def get_window_uv_zone(self):
-        """+Z panoramik penceresinin gün ışığı açıklığı için normalize (u, v) bölgesini döner."""
+        """+Z penceresinin gün ışığı açıklığı için normalize (u, v) bölgesini döner."""
         sz = self.current_size
+        win_cfg = getattr(self, "current_window", None) or {}
         d_m = max(1.0, float(sz["d_m"]))
         h_val = max(1.0, float(sz["h"]))
-        clear_v = min(0.22, 0.55 / d_m)
+        x1_ratio = float(win_cfg.get("x1_ratio", 0.24))
+        x2_ratio = float(win_cfg.get("x2_ratio", -0.18))
+        y1 = float(win_cfg.get("y1", 0.62))
+        y2_margin = float(win_cfg.get("y2_margin", 0.28))
+        u_a, u_b = -x1_ratio, -x2_ratio
+        clear_v = min(0.24, 0.55 / d_m)
         return {
-            "u_min": -0.24,
-            "u_max": 0.18,
+            "u_min": min(u_a, u_b),
+            "u_max": max(u_a, u_b),
             "v_min": -0.5,
             "v_max": -0.5 + clear_v,
-            "sill_ratio": 0.62 / h_val,
-            "top_ratio": max(0.65 / h_val, (h_val - 0.28) / h_val),
+            "sill_ratio": y1 / h_val,
+            "top_ratio": max((y1 + 0.05) / h_val, (h_val - y2_margin) / h_val),
         }
 
     def check_item_architectural_obstruction(self, item):
