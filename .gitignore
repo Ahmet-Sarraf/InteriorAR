@@ -23,6 +23,7 @@ __pycache__/
 # Temporary scratch files
 scratch/
 
-# Generated snapshots and BOM exports
+# Generated snapshots, BOM exports, and local user house packages
 snapshots/
 exports/
+designs/packages/

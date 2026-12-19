@@ -15,6 +15,7 @@ except ImportError:
     _HAS_PIL = False
 
 
+# macOS, Linux ve Windows sistemlerinde aranacak öncelikli TrueType yazı tipi yolları
 _FONT_PATHS_REGULAR = [
     "/System/Library/Fonts/Supplemental/Arial.ttf",
     "/System/Library/Fonts/Helvetica.ttc",
@@ -31,6 +32,7 @@ _FONT_PATHS_BOLD = [
     "C:/Windows/Fonts/arialbd.ttf",
 ]
 
+# Yazı tipi nesnesi ve önceden rasterize edilmiş metin alfa maskesi önbellekleri
 _FONT_OBJ_CACHE = {}
 _GLYPH_MASK_CACHE = {}
 _MAX_CACHE_SIZE = 2500
@@ -42,6 +44,7 @@ def _scale_to_px(font_scale):
 
 
 def _get_font(px_size, bold=False):
+    """İstenen piksel boyutu ve kalınlık için sistem TrueType yazı tipini yükleyip önbellekten döner."""
     key = (px_size, bold)
     if key in _FONT_OBJ_CACHE:
         return _FONT_OBJ_CACHE[key]
@@ -164,6 +167,7 @@ def put_text(frame, text, org, font_scale=0.42, color=(255, 255, 255), thickness
     sub_mask = mask[my1:my2, mx1:mx2]
     roi = frame[sy1:sy2, sx1:sx2]
 
+    # Kayan nokta yerine 16-bit tamsayı çarpımı + sağa 8 bit kaydırma (>> 8) ile hızlı alfa harmanlama
     alpha = sub_mask[:, :, np.newaxis].astype(np.uint16)
     inv_alpha = 255 - alpha
     col_arr = np.array([int(color[0]), int(color[1]), int(color[2])], dtype=np.uint16).reshape((1, 1, 3))

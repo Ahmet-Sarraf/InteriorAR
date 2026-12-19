@@ -6,6 +6,8 @@ from src.drawer_render import DrawerRender
 
 
 class FurnitureDrawer(DrawerRender):
+    """Alt katalog çekmecesinin durumunu, el hareketiyle açma/kapamasını, kategori filtresini ve kenar kaydırmasını yönetir."""
+
     def __init__(self, assets_dir=None, screen_w=1280, screen_h=720):
         self.w = screen_w
         self.h = screen_h
@@ -43,9 +45,11 @@ class FurnitureDrawer(DrawerRender):
         }
 
     def _clear_vertical_history(self):
+        """Dikey el hareketi geçmişini temizler."""
         self._motion_history.clear()
 
     def _refresh_items(self):
+        """Aktif kategoriye göre kart listesini yeniler ve yatay kaydırmayı başa alır."""
         self.filtered_items = self.catalog.get_items(self.active_category)
         self.scroll_x = 0.0
         self.target_scroll_x = 0.0
@@ -81,9 +85,11 @@ class FurnitureDrawer(DrawerRender):
         self._clear_vertical_history()
 
     def _viewport_bounds(self):
+        """Sol ve sağ kaydırma bölgeleri hariç orta kart görünüm alanının (x1, x2) sınırlarını döner."""
         return self.side_zone_w, self.w - self.side_zone_w
 
     def _max_scroll(self):
+        """Filtrelenmiş kartların toplam genişliğine göre izin verilen en büyük yatay kaydırma pikselini hesaplar."""
         vx1, vx2 = self._viewport_bounds()
         viewport_w = max(1, vx2 - vx1)
         if not self.filtered_items:
@@ -114,6 +120,7 @@ class FurnitureDrawer(DrawerRender):
             self._clear_vertical_history()
             return None
 
+        # Son 0.45 sn içindeki avuç merkezi (bilek + orta parmak kökü ortası) konumlarını takip et
         now = time.time() if now is None else float(now)
         wrist_x, wrist_y = float(landmarks[0][0]), float(landmarks[0][1])
         palm_x = 0.5 * (wrist_x + float(landmarks[9][0]))
@@ -124,6 +131,7 @@ class FurnitureDrawer(DrawerRender):
         while len(self._motion_history) > 2 and self._motion_history[0][0] < cutoff:
             self._motion_history.pop(0)
 
+        # Çimdik kapalıyken ve en az 2 parmak açıkken baskın dikey savurma hareketini algıla
         ext_fingers = sum(1 for k in ('index', 'middle', 'ring', 'pinky') if fingers.get(k, False))
         if ext_fingers >= 2 and not is_pinching and now >= self._gesture_cooldown_until and len(self._motion_history) >= 3:
             if not self.is_open:
@@ -168,6 +176,7 @@ class FurnitureDrawer(DrawerRender):
         max_scroll = self._max_scroll()
         zone_dir = self.get_scroll_zone_dir(cursor_pos)
 
+        # İmleç kenar bölgesinin dış kenarına yaklaştıkça kaydırma hızı orantılı artar (11..22 px/kare)
         if zone_dir == -1 and self.target_scroll_x > 0.0:
             cx = float(cursor_pos[0])
             depth = max(0.0, min(1.0, (self.side_zone_w - cx) / max(1.0, float(self.side_zone_w))))
@@ -184,6 +193,7 @@ class FurnitureDrawer(DrawerRender):
         else:
             self.edge_scroll_dir = 0
 
+        # Yumuşak kaydırma için mevcut konumu hedefe üstel ortalama ile yakınsat
         self.scroll_x = 0.75 * self.scroll_x + 0.25 * self.target_scroll_x
 
     def check_tab_click(self, cursor_pos):
@@ -234,4 +244,5 @@ class FurnitureDrawer(DrawerRender):
         return None
 
     def _get_category_counts(self):
+        """Başlangıçta önbelleklenen kategori başına eşya sayılarını döner."""
         return self._cat_counts_cache

@@ -1,3 +1,9 @@
+"""Varlık kataloğu, sahne geçmişi (Undo/Redo), kayıt izolasyonu ve paket modeli testleri.
+
+3B model keşfini, kategori/ölçek kurallarını, geri/ileri alma ve disk kaydı işlemlerini,
+bozuk kayıt güvenliğini, oda bazlı kayıt yollarını ve içe aktarılan yeni varlık paketlerini doğrular.
+"""
+
 import os
 import tempfile
 import unittest
@@ -14,7 +20,10 @@ MODELS_DIR = os.path.join(ASSETS_DIR, "models")
 
 
 class TestCatalogAndHistory(unittest.TestCase):
+    """AssetCatalog ve SceneHistory davranışlarını test eder."""
+
     def test_catalog_discovers_wall_decor_and_excludes_structural(self):
+        """Kataloğun yapısal duvar/zemin parçalarını dışlayıp duvar dekorlarını Türkçe ad ve önizlemeyle yüklediğini doğrular."""
         cat = AssetCatalog(assets_dir=ASSETS_DIR)
         ids = {it["id"]: it for it in cat.all_items}
         self.assertNotIn("wall", ids)
@@ -28,12 +37,14 @@ class TestCatalogAndHistory(unittest.TestCase):
         self.assertGreaterEqual(len(cat.all_items), 122)
 
     def test_catalog_category_filtering(self):
+        """Belirli bir kategori adıyla sorgulanan öğelerin yalnızca o kategoriye ait olduğunu doğrular."""
         cat = AssetCatalog(assets_dir=ASSETS_DIR)
         seating = cat.get_items("Koltuk & Oturma")
         self.assertGreater(len(seating), 0)
         self.assertTrue(all(it["category"] == "Koltuk & Oturma" for it in seating))
 
     def test_catalog_table_lamps_and_nightstand_category_and_scale(self):
+        """Masa lambaları ve komodin modellerinin doğru kategoriye ve varsayılan ölçeğe eşlendiğini doğrular."""
         self.assertEqual(determine_category("lampRoundTable"), "Aydınlatma & Dekor")
         self.assertEqual(determine_category("lampSquareTable"), "Aydınlatma & Dekor")
         self.assertEqual(determine_scale("lampRoundTable"), 78.0)
@@ -42,6 +53,7 @@ class TestCatalogAndHistory(unittest.TestCase):
         self.assertEqual(determine_scale("cabinetBedDrawerTable"), 75.0)
 
     def test_history_undo_redo_save_load_and_snapshot(self):
+        """SceneHistory'nin Undo/Redo yığınını, JSON kaydet/yükle akışını ve temiz fotoğraf (snapshot) çıktısını doğrular."""
         room = VirtualRoom()
         chair = FurnitureItem("Modern Berjer", os.path.join(MODELS_DIR, "chairModernCushion.obj"), initial_pos=(640, 440), initial_scale=135.0)
         desk = FurnitureItem("Çalışma Masası", os.path.join(MODELS_DIR, "desk.obj"), initial_pos=(520, 430), initial_scale=145.0)
@@ -68,6 +80,7 @@ class TestCatalogAndHistory(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(hist.snapshots_dir, snap_name)))
 
     def test_corrupt_save_file_returns_none_safely(self):
+        """Bozuk JSON kayıt dosyasını yüklerken hata fırlatmak yerine güvenli biçimde None döndüğünü doğrular."""
         with tempfile.TemporaryDirectory() as tmp:
             hist = SceneHistory(base_dir=tmp)
             os.makedirs(hist.designs_dir, exist_ok=True)
@@ -76,6 +89,7 @@ class TestCatalogAndHistory(unittest.TestCase):
             self.assertIsNone(hist.load_from_disk(MODELS_DIR))
 
     def test_per_room_save_paths_are_isolated(self):
+        """Farklı oda profillerinin birbirinden ayrı JSON dosyalarına kaydedilip bağımsız yüklendiğini doğrular."""
         chair = FurnitureItem("Modern Berjer", os.path.join(MODELS_DIR, "chairModernCushion.obj"), initial_pos=(640, 440), initial_scale=135.0)
         sink = FurnitureItem("Banyo Lavabosu", os.path.join(MODELS_DIR, "bathroomSink.obj"), initial_pos=(640, 440), initial_scale=120.0)
 
@@ -98,6 +112,7 @@ class TestCatalogAndHistory(unittest.TestCase):
             self.assertEqual(loaded_bath[0].name, "Banyo Lavabosu")
 
     def test_imported_asset_packs_catalog_thumbnails_and_physics(self):
+        """İçe aktarılan ek model paketlerinin katalogda yer aldığını, önizleme ürettiğini ve doğru fizik katmanına atandığını doğrular."""
         cat = AssetCatalog(assets_dir=ASSETS_DIR)
         ids = {it["id"]: it for it in cat.all_items}
         self.assertGreaterEqual(len(cat.all_items), 245)

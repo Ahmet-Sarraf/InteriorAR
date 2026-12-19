@@ -1,3 +1,9 @@
+"""Sanal 3B oda geometrisi, projeksiyon, duvar montajı ve mimari engel testleri.
+
+VirtualRoom sınıfının 3B UV <-> 2B ekran dönüşümlerini, oda sınır kırpmasını, arka duvarlara
+montaj hesabını, kapı/pencere engel denetimini ve 6 farklı oda profilini doğrular.
+"""
+
 import os
 import unittest
 from src.furniture import FurnitureItem
@@ -8,7 +14,10 @@ MODELS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "asse
 
 
 class TestVirtualRoom(unittest.TestCase):
+    """VirtualRoom koordinat dönüşümü, engel tespiti ve oda önayar testleri."""
+
     def test_bijective_3d_uv_roundtrip(self):
+        """Oda zemin UV koordinatlarının ekran piksellerine dönüştürülüp kayıpsız geri okunduğunu doğrular."""
         room = VirtualRoom()
         for u, v in [(0.0, 0.0), (-0.35, 0.25), (0.30, -0.40)]:
             sx, sy = room.room_uv_to_screen(u, v)
@@ -17,6 +26,7 @@ class TestVirtualRoom(unittest.TestCase):
             self.assertAlmostEqual(v, v2, places=3)
 
     def test_clamp_position_respects_boundaries(self):
+        """Oda dışına taşan aşırı koordinatların zemin UV sınırları [-0.5, 0.5] içine kırpıldığını doğrular."""
         room = VirtualRoom()
         cx, cy = room.clamp_position(-5000, -5000)
         u, v = room.screen_to_room_uv(cx, cy)
@@ -26,6 +36,7 @@ class TestVirtualRoom(unittest.TestCase):
         self.assertLessEqual(v, 0.50)
 
     def test_clamp_position_preserves_hand_horizontal_alignment_along_walls(self):
+        """Arka duvarlara sürüklenen mobilyanın oda içinde kalırken elin yatay hizasından sapmadığını doğrular."""
         room = VirtualRoom()
         # El sol arka (pencere) duvarın üzerinde gezdirilirken mobilya yatayda elin altında kalmalı (200px sağa kaçmamalı)
         for hand_x in (280.0, 420.0, 560.0):
@@ -43,6 +54,7 @@ class TestVirtualRoom(unittest.TestCase):
             self.assertLess(abs(sx - hand_x), 30.0)
 
     def test_screen_to_wall_mount_covers_both_back_walls(self):
+        """Sol ve sağ arka duvarlara yapılan montaj hesabının geçerli yükseklik ve farklı yön açısı ürettiğini doğrular."""
         room = VirtualRoom()
         _, _, elev_l, rot_l, _, _, _, h_l = room.screen_to_wall_mount(460, 290, item_scale=80.0)
         _, _, elev_r, rot_r, _, _, _, h_r = room.screen_to_wall_mount(820, 290, item_scale=80.0)
@@ -53,12 +65,15 @@ class TestVirtualRoom(unittest.TestCase):
         self.assertNotEqual(rot_l, rot_r)
 
     def test_studio_canvas_shape(self):
+        """Oda stüdyo tuvalinin istenen 1280x720 RGB boyutunda üretildiğini doğrular."""
         room = VirtualRoom()
         studio = room.get_studio_canvas(1280, 720)
         self.assertEqual(studio.shape, (720, 1280, 3))
 
     def test_door_and_window_obstructions(self):
+        """Yüksek gardırobun kapı/pencere önünde engel uyarısı verdiğini, alçak kanepenin pencere altında izinli olduğunu doğrular."""
         room = VirtualRoom()
+        # Kapı bölgesinde yüksek gardırop kapı engel uyarısı üretmeli
         door = room.get_door_uv_zone()
         dx_p, dy_p = room.room_uv_to_screen(
             0.5 * (door["u_min"] + door["u_max"]),
@@ -69,6 +84,7 @@ class TestVirtualRoom(unittest.TestCase):
         wardrobe.pos[1] = dy_p - wardrobe.get_ground_offset_y()
         self.assertEqual(room.check_item_architectural_obstruction(wardrobe), "KAPI ÖNÜ ENGELLİ!")
 
+        # Pencere bölgesinde yüksek gardırop uyarırken alçak kanepe pencereyi kapatmamalı
         win = room.get_window_uv_zone()
         wx_p, wy_p = room.room_uv_to_screen(
             0.5 * (win["u_min"] + win["u_max"]),
@@ -84,6 +100,7 @@ class TestVirtualRoom(unittest.TestCase):
         self.assertIsNone(room.check_item_architectural_obstruction(low_sofa))
 
     def test_all_six_room_presets_render_uniquely_and_calibrate_metrics(self):
+        """6 standart oda profilinin benzersiz çizildiğini, dönüşümlerinin geçerli olduğunu ve ölçek kalibrasyonunu doğrular."""
         presets = VirtualRoom.get_presets()
         self.assertEqual(
             [p["id"] for p in presets],

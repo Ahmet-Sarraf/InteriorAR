@@ -14,6 +14,7 @@ class DwellTimer:
     """
 
     def __init__(self, target_time=2.0, max_drift_px=45):
+        """Tetikleme süresini (`target_time` sn) ve izin verilen sabit durma yarıçapını (`max_drift_px`) ayarlar."""
         self.target_time = target_time
         self.max_drift_px = max_drift_px
         self.start_time = None
@@ -54,6 +55,7 @@ class DwellTimer:
         elapsed = time.time() - self.start_time
         progress = min(1.0, elapsed / self.target_time)
 
+        # Süre dolduğunda yalnızca tek bir karede tetikleme üret; imleç hedefi bırakana dek tekrarlama
         if progress >= 1.0 and not self.has_triggered:
             self.has_triggered = True
             return 1.0, True

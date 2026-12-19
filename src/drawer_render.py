@@ -8,8 +8,11 @@ from src.text_renderer import put_text, get_text_size
 
 
 class DrawerRender:
+    """FurnitureDrawer için alt panel, kategori çipleri, kartlar ve kaydırma çubuğu çizim mixin sınıfı."""
+
     def draw(self, frame, cursor_pos=None):
         """Çekmece gövdesini, kategori çiplerini, orta kart alanını ve sol/sağ kaydırma bölgelerini çizer."""
+        # Açılma/kapanma yüksekliğini üstel yumuşatma ile animasyonlu güncelle
         target_h = float(self.max_height) if self.is_open else 0.0
         self.current_height = 0.82 * self.current_height + 0.18 * target_h
 
@@ -26,6 +29,7 @@ class DrawerRender:
         self._draw_scrollbar(frame)
 
     def _draw_tab(self, frame, cursor_pos):
+        """Çekmecenin üst kenarına yapışık aç/kapa kulakçığını (tab) çizer."""
         tab_w = 285
         tab_h = 28
         tab_x = (self.w - tab_w) // 2
@@ -44,6 +48,7 @@ class DrawerRender:
         put_text(frame, tab_text, (tab_x + 12, tab_y + 19), 0.40, text_col, 1)
 
     def _draw_catalog_controls(self, frame, cursor_pos, drawer_top):
+        """Kategori filtre şeridini ve sağ üst sayfalama düğmelerini çizer, tıklama kutularını sıfırlar."""
         chip_y = drawer_top + 8
         chip_h = 24
         self.category_chips = []
@@ -53,6 +58,7 @@ class DrawerRender:
         self._draw_pagination(frame, cursor_pos, chip_y, chip_h, nav_start_x)
 
     def _draw_categories(self, frame, cursor_pos, chip_y, chip_h):
+        """Tüm kategori filtre çiplerini eşya sayılarıyla çizer ve tıklama alanlarını kaydeder."""
         curr_chip_x = self.padding_x
         cat_counts = self._get_category_counts()
 
@@ -84,6 +90,7 @@ class DrawerRender:
         return curr_chip_x
 
     def _draw_pagination(self, frame, cursor_pos, chip_y, chip_h, nav_start_x):
+        """Önceki/Sonraki sayfa düğmelerini ve güncel sayfa göstergesini (örn. 2/5) çizer."""
         vx1, vx2 = self._viewport_bounds()
         viewport_w = max(1.0, float(vx2 - vx1))
         max_scr = self._max_scroll()
@@ -117,18 +124,22 @@ class DrawerRender:
         put_text(frame, page_lbl, (nav_x + 2, chip_y + 17), 0.35, (150, 165, 185), 1)
 
     def _draw_cards(self, frame, cursor_pos, drawer_top):
+        """Orta görünüm penceresine giren katalog kartlarını yatay kaydırmaya göre çizer."""
         vx1, vx2 = self._viewport_bounds()
         card_y = drawer_top + 42
+        # İmleç yan kaydırma bölgelerindeyken kartların yanlışlıkla vurgulanmasını önle
         in_viewport = cursor_pos is not None and (vx1 < cursor_pos[0] < vx2)
         eff_cursor = cursor_pos if in_viewport else None
 
         for i, item in enumerate(self.filtered_items):
             card_x = int(vx1 + self.card_inner_pad + i * (self.card_w + self.card_gap) - self.scroll_x)
+            # Görünüm penceresi tamamen dışında kalan kartları atla
             if card_x + self.card_w < vx1 - 4 or card_x > vx2 + 4:
                 continue
             self._draw_card(frame, eff_cursor, card_x, card_y, item)
 
     def _draw_card(self, frame, cursor_pos, card_x, card_y, item):
+        """Tek bir mobilya katalog kartının arka planını, çerçevesini, ikonunu ve adını çizer."""
         is_card_hovered = False
         if cursor_pos:
             cx, cy = cursor_pos
@@ -143,6 +154,7 @@ class DrawerRender:
         self._draw_card_name(frame, card_x, card_y, item)
 
     def _draw_card_thumbnail(self, frame, card_x, card_y, item):
+        """Önbellekli 2B küçük resmi alfa kanalıyla harmanlayarak kartın üst ortasına yerleştirir."""
         icon = self.catalog.get_thumbnail(item, size=(58, 58))
         if icon is not None and icon.shape[0] > 0:
             iw, ih = icon.shape[1], icon.shape[0]
@@ -160,6 +172,7 @@ class DrawerRender:
                     frame[iy:iy + ih, ix:ix + iw] = icon[:, :, :3]
 
     def _draw_card_name(self, frame, card_x, card_y, item):
+        """Mobilya adını kart genişliğine sığacak şekilde 1 veya 2 satır olarak alt kısma yazar."""
         name_words = item["name"].split()
         if len(name_words) == 1:
             put_text(frame, name_words[0], (card_x + 6, card_y + self.card_h - 14), 0.34, (235, 235, 245), 1)
@@ -222,6 +235,7 @@ class DrawerRender:
             put_text(frame, sub_lbl, (cx_box - sw // 2, mid_y + 22), 0.28, txt_col, 1)
 
     def _draw_scrollbar(self, frame):
+        """Orta kart alanının altına mevcut kaydırma konumunu ve görünen oranı gösteren ince çubuğu çizer."""
         vx1, vx2 = self._viewport_bounds()
         max_scr = self._max_scroll()
         track_x1 = vx1 + self.card_inner_pad

@@ -35,6 +35,7 @@ class HandTracker:
     ]
 
     def __init__(self, model_path=None, max_num_hands=2, min_detection_confidence=0.6, min_tracking_confidence=0.5):
+        """HandLandmarker modelini VIDEO modunda başlatır ve el sürekliliği durumunu hazırlar."""
         if model_path is None:
             curr_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             model_path = os.path.join(curr_dir, "assets", "models", "hand_landmarker.task")
@@ -53,6 +54,7 @@ class HandTracker:
         )
         self.detector = vision.HandLandmarker.create_from_options(options)
         self.results = None
+        # VIDEO modu artan zaman damgası bekler; önceki avuç konumları ise el kimliğini korur
         self._last_ts_ms = 0
         self._prev_right_palm = None
         self._prev_left_palm = None
@@ -64,6 +66,7 @@ class HandTracker:
         """BGR OpenCV karesini MediaPipe Tasks Vision VIDEO modunda işler."""
         frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
+        # MediaPipe VIDEO modu kesinlikle artan milisaniye zaman damgası gerektirir
         now_ms = int(time.monotonic() * 1000)
         if now_ms <= self._last_ts_ms:
             now_ms = self._last_ts_ms + 1
@@ -91,6 +94,7 @@ class HandTracker:
         """
         h, w = frame_shape[:2]
         now_s = time.monotonic()
+        # 0.40 sn'den eski avuç izlerini temizle ki yeniden giren el yanlış tarafla eşleşmesin
         if self._prev_right_palm is not None and (now_s - self._prev_right_ts) > 0.40:
             self._prev_right_palm = None
         if self._prev_left_palm is not None and (now_s - self._prev_left_ts) > 0.40:
@@ -107,11 +111,13 @@ class HandTracker:
         return None, None
 
     def _parse_detected_hands(self, w, h):
+        """Algılanan elleri piksel eklemleri, avuç merkezi ve aynalanmış sağ/sol etiketiyle paketler."""
         parsed = []
         handedness_list = getattr(self.results, "handedness", None) or []
 
         for idx, hand_landmarks in enumerate(self.results.hand_landmarks):
             landmarks = [(float(lm.x * w), float(lm.y * h), float(lm.z)) for lm in hand_landmarks]
+            # Bilek (0) ve orta parmak kökü (9) ortalaması kararlı avuç merkezi verir
             palm_x = 0.5 * (landmarks[0][0] + landmarks[9][0])
             palm_y = 0.5 * (landmarks[0][1] + landmarks[9][1])
 
@@ -136,10 +142,12 @@ class HandTracker:
         return parsed
 
     def _assign_two_hands(self, parsed, now_s=None):
+        """İki el aynı anda göründüğünde önce konum sürekliliği, sonra etiket ve X sırasıyla eşleştirir."""
         now_s = time.monotonic() if now_s is None else now_s
         self._single_flip_streak = 0
         assigned_two = False
         h0, h1 = parsed[0], parsed[-1]
+        # Önceki karedeki avuç konumlarına göre normal ve çapraz eşleşmenin toplam mesafesini karşılaştır
         if len(parsed) == 2 and self._prev_left_palm is not None and self._prev_right_palm is not None:
             d_normal = (
                 float(np.hypot(h0["palm"][0] - self._prev_left_palm[0], h0["palm"][1] - self._prev_left_palm[1]))
@@ -180,6 +188,7 @@ class HandTracker:
         return right_hand, left_hand
 
     def _assign_one_hand(self, h_info, w, now_s=None):
+        """Tek el göründüğünde konum sürekliliği ve ardışık doğrulama eşiğiyle sağ/sol ataması yapar."""
         now_s = time.monotonic() if now_s is None else now_s
         right_hand = left_hand = None
         px, py = h_info["palm"]
@@ -195,6 +204,7 @@ class HandTracker:
             if self._prev_left_palm is not None else 9999.0
         )
 
+        # Mevcut elin kimliğini anlık etiket dalgalanmalarından korumak için ardışık yüksek güven iste
         if d_right < 210.0 and d_right < d_left:
             if mp_label == "LEFT" and mp_score >= 0.94:
                 self._single_flip_streak += 1
@@ -230,6 +240,7 @@ class HandTracker:
 
         h, w = frame.shape[:2]
         right_hand, left_hand = hands if hands is not None else self.get_separated_hands((h, w))
+        # PiP önizlemesi gibi farklı çözünürlükte bir hedef kareye çiziliyorsa koordinatları ölçekle
         if source_shape is not None and hands is not None:
             sh, sw = source_shape[:2]
             sx = float(w) / max(1.0, float(sw))
@@ -264,6 +275,7 @@ class HandTracker:
         if not landmarks or len(landmarks) < 21:
             return {'thumb': False, 'index': False, 'middle': False, 'ring': False, 'pinky': False}
 
+        # Dört uzun parmak için uç noktanın (tip) orta eklemin (PIP) yukarısında olması açıklığı gösterir
         fingers = {
             'index': landmarks[8][1] < landmarks[6][1],
             'middle': landmarks[12][1] < landmarks[10][1],
@@ -271,6 +283,7 @@ class HandTracker:
             'pinky': landmarks[20][1] < landmarks[18][1],
         }
 
+        # Başparmak yatay açıldığı için serçe parmak köküne (17) olan Öklid mesafesiyle kontrol edilir
         thumb_tip = np.array(landmarks[4][:2])
         pinky_base = np.array(landmarks[17][:2])
         thumb_ip = np.array(landmarks[3][:2])
@@ -340,6 +353,7 @@ class HandTracker:
             dz_excess = max(0.0, dz_norm * 960.0 - palm_sz * 0.38)
             eff_dist = math.hypot(dist, dz_excess * 0.75)
 
+            # Histerezis eşikleri: çimdik başlatma (on) dar, bırakma (off) daha geniş tutularak titreme önlenir
             on_thresh = min(42.0, max(18.0, palm_sz * 0.27))
             off_thresh = on_thresh + min(14.0, max(7.0, palm_sz * 0.10))
         else:

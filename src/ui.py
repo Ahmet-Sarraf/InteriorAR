@@ -53,6 +53,7 @@ class UIOverlay(ToolbarOverlay, SceneOverlay, FeedbackOverlay):
 
     @staticmethod
     def _draw_palette_panel(frame, start_x, start_y, total_w, btn_size):
+        """Palet düğmelerinin arkasındaki yarı saydam cam paneli, çerçeveyi ve başlık yazısını çizer."""
         pad = 12
         blend_rect(
             frame,
@@ -84,6 +85,7 @@ class UIOverlay(ToolbarOverlay, SceneOverlay, FeedbackOverlay):
 
     @staticmethod
     def _draw_palette_button(frame, item, bx, by, btn_size, is_locked, is_wall_item):
+        """Tek bir dairesel renk veya eylem düğmesini çizer ve tıklama testi için bbox/merkez bilgisini döner."""
         center = (bx + btn_size // 2, by + btn_size // 2)
         cv2.circle(frame, center, btn_size // 2, item["bgr"], -1, lineType=cv2.LINE_AA)
         cv2.circle(frame, center, btn_size // 2, (255, 255, 255), 2, lineType=cv2.LINE_AA)

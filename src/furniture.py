@@ -7,6 +7,7 @@ from src.furniture_render import FurnitureRender
 from src.obj_model import OBJModel as OBJModel, get_cached_model
 from src.scene_render import render_scene_items as render_scene_items
 
+# Masa, sehpa, tezgah veya yatak gibi destek yüzeylerinin üzerine konulabilen küçük eşya anahtar kelimeleri
 TABLETOP_KEYWORDS = (
     "laptop", "computerscreen", "computerkeyboard", "computermouse",
     "books", "lamproundtable", "lampsquaretable", "toaster",
@@ -17,6 +18,7 @@ TABLETOP_KEYWORDS = (
     "lightdesk", "houseplant8",
 )
 
+# Üzerine masaüstü eşya yerleştirilebilen destek yüzeyi sağlayıcı mobilyalar
 SURFACE_PROVIDER_KEYWORDS = (
     "table", "desk", "sidetable", "cabinettelevision", "cabinetbed",
     "kitchenbar", "kitchensink", "kitchenstove", "kitchencabinet",
@@ -26,12 +28,14 @@ SURFACE_PROVIDER_KEYWORDS = (
     "bench", "bathroomcabinet", "washer", "washingmachine", "dryer", "kitchenfridgesmall",
 )
 
+# Varsayılan olarak duvar yüzeyine monte edilen eşyalar
 WALL_MOUNT_KEYWORDS = (
     "lampwall", "bathroommirror", "hoodlarge", "hoodmodern",
     "kitchencabinetupper", "wallclock", "wallpainting", "clock",
     "painting", "walldecor", "curtains", "bathroomtowel",
 )
 
+# Varsayılan olarak tavandan sarkan/asılı eşyalar (en üst çizim katmanı)
 CEILING_MOUNT_KEYWORDS = (
     "ceilingfan", "lampsquareceiling",
     "lightceiling", "lightchandelier", "lightcube", "lighticosahedron", "lightsmall",
@@ -60,6 +64,7 @@ class FurnitureItem(FurnitureRender):
         self.bounding_box = (0, 0, 0, 0)                    # (x1, y1, x2, y2) görsel ekran sınırları
         self.footprint_box = (0, 0, 0, 0)                   # (fx1, fy1, fx2, fy2) zemin taban izi sınırları
 
+        # Dosya adına göre eşyanın yerleştirme sınıfını (zemin, masaüstü, duvar, tavan, destek yüzeyi) belirle
         base_fname = os.path.splitext(os.path.basename(obj_path))[0].lower()
         self.asset_id = base_fname
         self.is_floor_item = (
@@ -87,6 +92,7 @@ class FurnitureItem(FurnitureRender):
             and "chair" not in base_fname
         )
 
+        # Tavan ve duvar eşyalarına başlangıç görsel yüksekliği (piksel) ata
         if self.is_ceiling_item:
             self.elevation_px = 140.0
         elif self.is_wall_item:
@@ -127,6 +133,7 @@ class FurnitureItem(FurnitureRender):
             return 36.0
         dy = float(self.model.dimensions[1])
         cos_p = math.cos(math.radians(float(pitch_deg)))
+        # Mobilya tipine göre kullanılabilir üst yüzey oranı (örn. koltuk sırtlığı toplam yüksekliği artırır)
         aid = self.asset_id
         if ("sofa" in aid and "ottoman" not in aid) or aid in ("bench", "benchcushion"):
             h_ratio = 0.52
@@ -246,6 +253,7 @@ class FurnitureItem(FurnitureRender):
         if any("ottoman" in x for x in pair_ids) and any("sofa" in x or "lounge" in x for x in pair_ids):
             return False
 
+        # Taban izi kutularını shrink katsayısıyla hafifçe daraltarak yan yana bitişik yerleşime tolerans tanı
         ax1, ay1, ax2, ay2 = self.get_footprint_rect()
         bx1, by1, bx2, by2 = other.get_footprint_rect()
 
@@ -257,6 +265,7 @@ class FurnitureItem(FurnitureRender):
         return (abs(acx - bcx) < (aw + bw)) and (abs(acy - bcy) < (ah + bh))
 
     def update_transform(self, delta_x=0, delta_y=0, delta_scale=0, delta_rot=0):
+        """Eşyanın ekran konumunu, sınırlandırılmış ölçeğini (28..350) ve Y ekseni dönüş açısını günceller."""
         self.pos[0] += delta_x
         self.pos[1] += delta_y
         self.scale = max(28.0, min(350.0, self.scale + delta_scale))

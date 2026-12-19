@@ -5,6 +5,7 @@ import numpy as np
 
 # 3B stüdyo uzayındaki 4 dik (ortogonal) oda duvarı açısı:
 ROOM_WALL_ANGLES = (35.0, 125.0, 215.0, 305.0)
+# Arka duvara doğru itildiğinde otomatik duvar montajına geçebilen masaüstü eşya türleri
 AUTO_WALL_MOUNT_KEYWORDS = ("television", "computerscreen", "speaker")
 
 
@@ -12,6 +13,7 @@ def get_nearest_wall_angle(curr_angle):
     """Mevcut açıya en yakın ortogonal duvar açısını (35°, 125°, 215°, 305°) bulur."""
     best_angle = float(curr_angle)
     best_dist = 999.0
+    # 0.5° küçük kaydırma tam ortadaki (45°) açılarda tutarlı yuvarlama sağlar
     probe = (float(curr_angle) + 0.5) % 360.0
     for wa in ROOM_WALL_ANGLES:
         diff = ((wa - probe + 180.0) % 360.0) - 180.0
@@ -50,14 +52,17 @@ def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, room=Non
     """
     ground_off = held_item.get_ground_offset_y(pitch_deg=16.0) if held_item is not None else 0.0
 
+    # 1. Öncelik: Duvar eşyaları ve duvara itilen TV/hoparlörlerin duvar yüzeyine montajı
     mounted = _align_wall_item(raw_x, raw_y, held_item, room, ground_off, w, h)
     if mounted is not None:
         return mounted
 
+    # 2. Öncelik: Masaüstü eşyaların destek yüzeyi (masa/sehpa/tezgah) üstüne oturtulması
     on_surface = _align_tabletop_on_surface(raw_x, raw_y, held_item, scene_items)
     if on_surface is not None:
         return on_surface
 
+    # 3. Öncelik: Zemin eşyalarının oda sınırlarına kırpılması, komşu/duvar/merkez mıknatıslı hizalaması
     margin_u, margin_v = get_item_wall_margins_uv(held_item, room)
     if room is not None:
         raw_x, raw_y = room.clamp_position(
@@ -81,6 +86,7 @@ def compute_smart_alignment(raw_x, raw_y, held_item, scene_items, w, h, room=Non
 
 
 def _align_wall_item(raw_x, raw_y, held_item, room, ground_off, w, h):
+    """Duvar eşyalarını ve arka duvara itilen uyumlu eşyaları (TV/monitör/hoparlör) duvara hizalar."""
     if (
         held_item is not None
         and room is not None
@@ -93,6 +99,7 @@ def _align_wall_item(raw_x, raw_y, held_item, room, ground_off, w, h):
                 u_raw, v_raw = room.screen_to_room_uv(raw_x, raw_y + ground_off, w=w, h=h)
                 bx, bz = room.get_back_wall_signs()
                 wall_push = max(-bx * u_raw, -bz * v_raw)
+                # Histerezis (0.62 giriş / 0.48 çıkış) duvar sınırında sürekli mod geçişi titremesini önler
                 if can_auto_mount and wall_push > 0.62:
                     held_item.is_wall_item = True
                     held_item._auto_wall_mounted = True
@@ -156,6 +163,7 @@ def _align_tabletop_on_surface(vis_x, vis_y, held_item, scene_items):
     tcx = 0.5 * (tx1 + tx2)
     tcy = 0.5 * (ty1 + ty2)
 
+    # Eşyanın alt temas noktasını üst tablanın iç sınırları içinde tut ve merkezde hafifçe mıknatısla
     in_pad_x = min(12.0, 0.14 * max(1.0, tx2 - tx1))
     in_pad_y = min(3.5, 0.14 * max(1.0, ty2 - ty1))
     contact_x = max(tx1 + in_pad_x, min(tx2 - in_pad_x, float(vis_x)))
@@ -166,6 +174,7 @@ def _align_tabletop_on_surface(vis_x, vis_y, held_item, scene_items):
     if abs(contact_y - tcy) <= 3.5:
         contact_y = tcy
 
+    # Görsel merkezden yükseltmeyi geri çıkararak zemin referanslı pos_y koordinatını hesapla
     held_item.elevation_px = surf_h
     pos_x = contact_x
     pos_y = contact_y - it_ground_off + surf_h
@@ -180,6 +189,7 @@ def _align_tabletop_on_surface(vis_x, vis_y, held_item, scene_items):
 
 
 def _snap_to_neighbors(raw_x, raw_y, held_item, scene_items, snap_thresh):
+    """280px mesafe içindeki komşu mobilyaların X veya Y merkez eksenlerine mıknatıslı hizalama uygular."""
     snapped_x = float(raw_x)
     snapped_y = float(raw_y)
     best_dx = snap_thresh + 1.0
@@ -208,6 +218,7 @@ def _snap_to_neighbors(raw_x, raw_y, held_item, scene_items, snap_thresh):
 
 
 def _snap_to_room_walls(snapped_x, snapped_y, held_item, room, ground_off, margin_u, margin_v, guides, w, h):
+    """Oda duvarlarına yaklaşan eşyayı en yakın ortogonal duvar açısına yumuşakça çevirir ve duvar kılavuzu ekler."""
     u, v = room.screen_to_room_uv(snapped_x, snapped_y + ground_off, w=w, h=h)
     wall_v_lim = 0.49 - margin_v
     wall_u_lim = 0.49 - margin_u
@@ -220,6 +231,7 @@ def _snap_to_room_walls(snapped_x, snapped_y, held_item, room, ground_off, margi
     if (near_v_neg or near_v_pos or near_u_pos or near_u_neg) and not held_item.is_tabletop_item:
         target_rot = get_nearest_wall_angle(held_item.rotation_y)
         rot_diff = ((target_rot - held_item.rotation_y + 180.0) % 360.0) - 180.0
+        # Ani sıçramayı önlemek için hedef açıya kademeli (%26/kare) yakınsama uygulanır
         if abs(rot_diff) <= 2.0:
             held_item.rotation_y = target_rot
         else:
@@ -254,6 +266,7 @@ def _snap_to_room_walls(snapped_x, snapped_y, held_item, room, ground_off, margi
 
 
 def _add_distance_guides(room, u, v, margin_u, margin_v, held_item, scene_items, guides, w, h):
+    """Taşınan eşyanın en yakın duvara ve en yakın komşu mobilyaya olan mesafesini (cm) cetvel kılavuzu olarak ekler."""
     g_pt = room.room_uv_to_screen(u, v, w=w, h=h)
     dists = room.get_nearest_wall_distances_cm(u, v, margin_u=margin_u, margin_v=margin_v)
     wall_candidates = [
@@ -292,6 +305,7 @@ def _add_distance_guides(room, u, v, margin_u, margin_v, held_item, scene_items,
 
 
 def _snap_to_room_center(snapped_x, snapped_y, snap_target_x, snap_target_y, snap_thresh, guides, room, w, h):
+    """Komşu hizalaması yoksa eşyayı oda merkez eksenlerine mıknatısla ve dikey/yatay lazer kılavuzlarını ekle."""
     center_x, center_y = float(w // 2), float(int(h * 0.68))
     if room is not None:
         center_x, center_y = room.room_uv_to_screen(0.0, 0.0, w=w, h=h)

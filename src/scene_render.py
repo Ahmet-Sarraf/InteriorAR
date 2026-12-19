@@ -3,11 +3,13 @@
 import cv2
 import numpy as np
 
+# 19x19 piksel-hassasiyetli seçim tamponu için önceden hesaplanan dairesel mesafe maskeleri
 _DOT_MASK_R3 = None
 _RING_DIST_SQ_R9 = None
 
 
 def _get_pick_masks():
+    """İmleç seçiminde merkez nokta (~3.5px) ve çevre halka mesafe maskelerini önbellekten döner."""
     global _DOT_MASK_R3, _RING_DIST_SQ_R9
     if _DOT_MASK_R3 is None:
         yy, xx = np.ogrid[-9:10, -9:10]
@@ -22,10 +24,13 @@ def render_scene_items(frame, scene_items, hovered_item=None, active_item=None, 
     if not scene_items:
         return
 
+    # 1. Katman 0 (halı/zemin örtüleri) tüm mobilyaların altında kalacak şekilde çizilir
     _render_items(frame, _layer_items(scene_items, 0), hovered_item, active_item, room)
+    # 2. Ana mobilyalar ve masaüstü eşyalar ortak yüzey derinlik havuzunda Z-sıralı çizilir
     batch_main, batch_top, badge_queue = _prepare_scene_batches(frame, scene_items, room, hovered_item=hovered_item)
     for batch in (batch_main, batch_top):
         _draw_face_batch(frame, batch)
+    # Rozetler 3B geometrinin arkasında kalmasın diye tüm yüzeylerden sonra üst katmanda çizilir
     for it in badge_queue:
         it._draw_item_badge(
             frame,
@@ -34,10 +39,12 @@ def render_scene_items(frame, scene_items, hovered_item=None, active_item=None, 
             is_hovered=(it == hovered_item),
         )
 
+    # 3. Katman 3 (tavan lambaları/vantilatörler) en üstte çizilir
     _render_items(frame, _layer_items(scene_items, 3), hovered_item, active_item, room)
 
 
 def _render_items(frame, items, hovered_item, active_item, room):
+    """Tek bir katmandaki eşyaları sırayla kendi render() metotlarıyla çizer."""
     for item in items:
         is_hov = (item == hovered_item)
         item.render(
@@ -50,6 +57,7 @@ def _render_items(frame, items, hovered_item, active_item, room):
 
 
 def _layer_items(scene_items, layer):
+    """Belirli çizim katmanındaki eşyaları zemin temas Y koordinatına göre arkadan öne sıralar."""
     return sorted(
         (item for item in scene_items if item.render_layer == layer),
         key=lambda item: float(item.pos[1]) + item.get_ground_offset_y(pitch_deg=16.0),
@@ -57,6 +65,7 @@ def _layer_items(scene_items, layer):
 
 
 def _prepare_scene_batches(frame, scene_items, room, hovered_item=None):
+    """Orta katman eşyalarının görünür yüzeylerini ana mobilya ve masaüstü gruplarına ayırır."""
     batch_main = []
     batch_top = []
     badge_queue = []
@@ -77,6 +86,7 @@ def _prepare_scene_batches(frame, scene_items, room, hovered_item=None):
 
 
 def _prepare_item_faces(it, frame_shape, room_cy, is_hovered=False):
+    """Tek bir eşyanın görünür yüzeylerini, aydınlatılmış renklerini ve dünya uzayı Z-derinliklerini hazırlar."""
     R, Ry, Rx, cos_x, sin_x, eff_elev_y, screen_pts = it._compute_frame_transform(frame_shape)
     it._compute_footprint(R, cos_x)
 
@@ -89,12 +99,14 @@ def _prepare_item_faces(it, frame_shape, room_cy, is_hovered=False):
 
     shaded_colors = it._shade_visible_faces(rot_normals_room, rot_normals_cam, visible_indices)
 
+    # Eşyanın ekran zemin temas noktasından kamera bakış eksenindeki dünya derinliğini (z_cam_item) çıkar
     ground_off = it.get_ground_offset_y(pitch_deg=16.0)
     gy_floor = float(it.pos[1]) + ground_off
     sin_p = max(1e-4, abs(sin_x))
     z_room_px = (gy_floor - room_cy) / sin_p
     y_world_px = (ground_off + eff_elev_y) / max(1e-4, cos_x)
     z_cam_item = sin_x * y_world_px + cos_x * z_room_px
+    # Her yüzeyin yerel derinliğini eşya derinliğine ekleyerek mobilyalar arası doğru örtüşme sağla
     face_depths = z_cam_item + (
         it.model.face_centroids[visible_indices] @ R[2, :] + 0.015 * it.model.face_normals[visible_indices, 1]
     ) * it.scale
@@ -111,6 +123,7 @@ def _prepare_item_faces(it, frame_shape, room_cy, is_hovered=False):
 
 
 def _draw_face_batch(frame, batch):
+    """Bir gruptaki tüm eşyaların görünür yüzeylerini tek dizide birleştirip Z-derinliğine göre çizer."""
     if not batch:
         return
     all_depths = np.concatenate([e[4] for e in batch])
@@ -124,6 +137,7 @@ def _draw_face_batch(frame, batch):
             color_list.append((int(shaded_colors[i, 0]), int(shaded_colors[i, 1]), int(shaded_colors[i, 2])))
             wire_list.append(wire_color)
 
+    # Kararlı sıralama (mergesort) eşit derinlikteki yüzeylerin kareler arası titremesini önler
     order = np.argsort(all_depths, kind="mergesort")
     for idx in order:
         pts = poly_list[idx]
@@ -197,6 +211,8 @@ def pick_scene_item_at_point(scene_items, pt, room=None, frame_shape=(720, 1280)
     if not candidates:
         return None
 
+    # İmleç etrafında 19x19 piksellik küçük bir seçim tamponu oluştur;
+    # her piksele ((çizim_sırası << 10) | aday_kimliği) yazılarak en son (en üstte) çizilen bulunur.
     rx1, ry1 = px - 9, py - 9
     rx2, ry2 = px + 9, py + 9
     offset = np.array([rx1, ry1], dtype=np.int32)
@@ -247,6 +263,8 @@ def pick_scene_item_at_point(scene_items, pt, room=None, frame_shape=(720, 1280)
             step_idx += 1
             cv2.fillPoly(pick_buf, [polys[idx] - offset], int((step_idx << 10) | cid), lineType=cv2.LINE_8)
 
+    # Önce imleç merkezindeki sıkı diskte (~3.5px) en üstteki yüzey aranır;
+    # boşsa 8px yarıçaplı çevre halkada en yakın dolu piksel seçilir (ince bacak/sırtlık toleransı).
     dot_mask, dist_sq = _get_pick_masks()
     max_dot = int(np.max(pick_buf[dot_mask]))
     if max_dot > 0:

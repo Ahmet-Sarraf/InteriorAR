@@ -1,11 +1,18 @@
-"""Temel sahne ve geçmiş eylemleri."""
+"""
+Stüdyo Sahne ve Geçmiş Eylemleri Modülü
+Mobilya ekleme, çoğaltma, bırakma/silme, duvar montajı geçişi, palet menüsü
+eylemleri ve geri/ileri al (undo/redo) adımlarını yönetir.
+"""
 
 import time
 from src.furniture import FurnitureItem
 
 
 class StudioSceneActions:
+    """StudioController için sahne eşyası düzenleme ve geçmiş yönetimi karışım sınıfı."""
+
     def _action_delete_item(self):
+        """Elde tutulan veya son seçili kilitli olmayan mobilyayı geri alınabilir biçimde sahneden kaldırır."""
         target_del = self.held_item if self.held_item is not None else self.active_menu_item
         if target_del is not None and target_del in self.scene_items:
             if target_del.is_locked:
@@ -29,6 +36,7 @@ class StudioSceneActions:
             self.set_status("SİL: Silinecek seçili bir eşya yok.", "WARNING")
 
     def _action_clear_room(self):
+        """Sahnedeki tüm eşyaları temizler ve işlemi geri al yığınına kaydeder."""
         if self.scene_items:
             self.push_undo()
             self.scene_items = []
@@ -38,6 +46,7 @@ class StudioSceneActions:
             self.set_status("BOŞ ODA: Sahnedeki tüm eşyalar temizlendi (GERİ AL ile geri alabilirsiniz).", "INFO")
 
     def _action_step_history(self, action_id):
+        """Geri al (`undo`) veya ileri al (`redo`) yığınından sahne durumunu geri yükler."""
         fn = self.history.pop_undo if action_id == "undo" else self.history.pop_redo
         restored = fn(self.models_dir, current_items=self.scene_items)
         if restored is not None:
@@ -56,6 +65,7 @@ class StudioSceneActions:
             self.set_status(empty_msg, "WARNING")
 
     def _clear_hold_and_cooldowns(self):
+        """Aktif sürükleme durumunu, taşınan yüzey eşyalarını ve bırakma soğuma tablosunu sıfırlar."""
         self.held_item = None
         self.grabbed_via_pinch = False
         self._held_spawned_fresh = False
@@ -66,6 +76,7 @@ class StudioSceneActions:
         self.dropped_cooldowns.clear()
 
     def clone_and_hold(self, source_item, offset=(45, 25), cursor_pt=None, msg_suffix="Bırakmak için çimdik yapın."):
+        """Seçili mobilyanın bağımsız bir kopyasını oluşturur ve yerleştirilmek üzere hemen ele alır."""
         if source_item is None or source_item not in self.scene_items:
             return
         self.push_undo()
@@ -89,9 +100,11 @@ class StudioSceneActions:
         self.set_status(f"KOPYALANDI: {cloned.name} çoğaltıldı - {msg_suffix}", "HOLDING")
 
     def release_held_item(self, allow_trash=True, cursor_pt=None):
+        """Tutulan mobilyayı odaya sabitler veya çöp kutusu üzerindeyse sahneden siler."""
         if self.held_item is None:
             return
         if allow_trash and self.trash_can.contains_point(cursor_pt):
+            # Yeni eklenen/kopyalanan eşya direkt çöpe atılırsa geri alınca çöp üstünde değil son geçerli konumda dönsün
             if self._held_spawned_fresh:
                 if self._last_valid_hold_pos is not None:
                     self.held_item.pos[0], self.held_item.pos[1] = self._last_valid_hold_pos
@@ -117,6 +130,7 @@ class StudioSceneActions:
         self.trash_dwell_timer.reset()
 
     def apply_palette_button(self, btn_info, cursor_pt=None):
+        """Ayar paleti menüsünden seçilen renk veya düzenleme komutunu aktif mobilyaya uygular."""
         if self.active_menu_item is None or self.active_menu_item not in self.scene_items:
             return
         item = self.active_menu_item
@@ -139,6 +153,7 @@ class StudioSceneActions:
             self.menu_dwell_timer.reset()
             return
 
+        # Kapatma, kilitleme ve kopyalama dışındaki tüm değiştirici eylemleri kilitli eşyada engelle
         if item.is_locked:
             self.set_status(f"KİLİTLİ: {item.name} değiştirilmeden önce kilidini açın.", "WARNING")
             self.menu_dwell_timer.reset()
@@ -170,6 +185,7 @@ class StudioSceneActions:
         self.menu_dwell_timer.reset()
 
     def _toggle_item_wall_mount(self, item):
+        """Mobilyayı duvar montajı ile zemin modu arasında geçirir; duvara geçerken en yakın duvara hizalar."""
         self.push_undo()
         item.is_wall_item = not item.is_wall_item
         item._auto_wall_mounted = False
@@ -193,6 +209,7 @@ class StudioSceneActions:
             self.set_status(f"ZEMİN MODU: {item.name} zemine indirildi.", "SUCCESS")
 
     def spawn_catalog_item(self, card_info, spawn_cursor, w=1280, h=720):
+        """Katalog kartından seçilen mobilyayı oda ölçeğine göre üretir, çekmeceyi kapatır ve ele alır."""
         self.push_undo()
         spawn_pos = self.room.clamp_position(spawn_cursor[0], spawn_cursor[1], w=w, h=h)
         scale_factor = self.room.get_furniture_scale_factor() if hasattr(self.room, "get_furniture_scale_factor") else 1.0

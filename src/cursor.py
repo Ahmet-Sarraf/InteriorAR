@@ -15,6 +15,7 @@ class _OneEuroAxis:
     """Tek eksen için hıza duyarlı 1€ filtresi; sabitken titreşimi, hızlıyken gecikmeyi azaltır."""
 
     def __init__(self, min_cutoff=1.25, beta=0.018, d_cutoff=1.0):
+        """Taban kesim frekansı (min_cutoff), hız duyarlılığı (beta) ve türev filtresini ayarlar."""
         self.min_cutoff = float(min_cutoff)
         self.beta = float(beta)
         self.d_cutoff = float(d_cutoff)
@@ -24,6 +25,7 @@ class _OneEuroAxis:
 
     @staticmethod
     def _alpha(cutoff, dt):
+        """Verilen kesim frekansı (Hz) ve örnekleme aralığı (sn) için üstel yumuşatma katsayısını hesaplar."""
         tau = 1.0 / (2.0 * math.pi * max(1e-4, cutoff))
         return 1.0 / (1.0 + tau / max(1e-4, dt))
 
@@ -41,6 +43,7 @@ class _OneEuroAxis:
         dt = max(1e-3, min(0.25, t - self.t_prev))
         self.t_prev = t
 
+        # Önce anlık hızı (türevi) yumuşat, ardından hız arttıkça kesim frekansını yükselt
         dx = (x - self.x_prev) / dt
         a_d = self._alpha(self.d_cutoff, dt)
         dx_hat = a_d * dx + (1.0 - a_d) * self.dx_prev
@@ -60,6 +63,7 @@ class AirCursor:
     """
 
     def __init__(self, min_cutoff=1.18, beta=0.022):
+        """X ve Y eksenleri için bağımsız 1€ filtrelerini ve başlangıç imleç durumunu oluşturur."""
         self.x = None
         self.y = None
         self.state = "DEFAULT"
@@ -100,7 +104,7 @@ class AirCursor:
         self.state = state
         self.dwell_progress = progress
 
-        # 1. Bekleme süresi dairesel ilerleme halkası
+        # 1. Bekleme süresi dairesel ilerleme halkası (ilerledikçe kırmızı-turuncudan yeşile döner)
         if progress > 0.0:
             radius = 28
             cv2.circle(frame, (cx, cy), radius, (70, 70, 80), 2, lineType=cv2.LINE_AA)

@@ -32,6 +32,7 @@ class TrashCan:
         if not is_holding:
             return
 
+        # Eşya sürüklenirken dikkat çekmek için kapsül genişliğine yumuşak sinüs nabzı uygula
         cx, cy = self.center
         pulse = int(math.sin(time.time() * 8.0) * 4.0)
         hw = self.half_w + (10 if is_hovered else pulse)
@@ -69,6 +70,7 @@ class TrashCan:
         cv2.line(frame, (ix - 3, top_y + 3), (ix - 2, bot_y - 2), icon_col, 1, lineType=cv2.LINE_AA)
         cv2.line(frame, (ix + 3, top_y + 3), (ix + 2, bot_y - 2), icon_col, 1, lineType=cv2.LINE_AA)
 
+        # İmleç üzerindeyken çöp kutusunun kapağını hafifçe aralanmış açıda çiz
         if is_hovered:
             cv2.line(frame, (ix - bw - 2, top_y - 2), (ix + bw + 2, top_y - 8), icon_col, 2, lineType=cv2.LINE_AA)
         else:

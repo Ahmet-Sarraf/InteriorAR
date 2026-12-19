@@ -4,6 +4,8 @@ import math
 
 
 class RoomArchitecture:
+    """Kapı/pencere açıklık denetimi, duvar mesafeleri ve duvar eşyası montaj projeksiyonu sağlar."""
+
     def get_door_uv_zone(self):
         """-X duvarındaki kapının 90 cm açılma alanı için normalize (u, v) bölgesini döner."""
         sz = self.current_size
@@ -12,6 +14,7 @@ class RoomArchitecture:
         d = max(1.0, float(sz["d"]))
         z_far = float(door_cfg.get("z_far", 1.35))
         z_near = float(door_cfg.get("z_near", 0.38))
+        # Kapının odaya doğru açılma derinliğini (yaklaşık 95 cm) ve duvar boyunca aralığını UV'ye çevir
         swing_u = min(0.30, 0.95 / w_m)
         v_min = max(-0.48, 0.5 - (z_far / d))
         v_max = min(0.48, 0.5 - (z_near / d))
@@ -33,6 +36,7 @@ class RoomArchitecture:
         x2_ratio = float(win_cfg.get("x2_ratio", -0.18))
         y1 = float(win_cfg.get("y1", 0.62))
         y2_margin = float(win_cfg.get("y2_margin", 0.28))
+        # Pencere genişliğini UV u aralığına, pencere önündeki ~55 cm temizlik bandını v aralığına çevir
         u_a, u_b = -x1_ratio, -x2_ratio
         clear_v = min(0.24, 0.55 / d_m)
         return {
@@ -49,11 +53,13 @@ class RoomArchitecture:
         Bir mobilyanın kapı açılma yayını veya panoramik pencere açıklığını kapatıp
         kapatmadığını denetler; ihlal varsa Türkçe uyarı metni, yoksa None döner.
         """
+        # Halı, tavan lambası ve duvara asılı olmayan masa üstü eşyalar mimari geçişi engellemez
         if item is None or item.is_floor_item or item.is_ceiling_item:
             return None
         if item.is_tabletop_item and not item.is_wall_item:
             return None
 
+        # Eşyanın dönüş açısına (kamera yaw'ı 215° referans alınarak) göre UV ayak izini hesapla
         pitch_deg = self.CAMERA_PITCH
         off_y = item.get_ground_offset_y(pitch_deg=pitch_deg)
         u, v = self.screen_to_room_uv(item.pos[0], item.pos[1] + off_y)
@@ -67,11 +73,13 @@ class RoomArchitecture:
         half_u = 0.44 * float(item.scale) * (float(dx) * cos_r + float(dz) * sin_r) / room_w_px
         half_v = 0.44 * float(item.scale) * (float(dx) * sin_r + float(dz) * cos_r) / room_d_px
 
+        # Eşyanın duvar yüksekliğine oranla alt ve üst dikey aralığını hesapla
         cos_p = math.cos(math.radians(pitch_deg))
         wall_h_px = max(1.0, float(sz["h"]) * float(sz["scale"]) * cos_p)
         item_bot_ratio = float(item.elevation_px) / wall_h_px
         item_top_ratio = (float(item.elevation_px) + float(dy) * float(item.scale) * cos_p) / wall_h_px
 
+        # Kapı alanı kontrolü: kapı üst kasasından aşağıda kalan tüm eşyalar engel sayılır
         door = self.get_door_uv_zone()
         overlaps_door_uv = (
             (u + half_u > door["u_min"]) and (u - half_u < door["u_max"])
@@ -80,6 +88,7 @@ class RoomArchitecture:
         if overlaps_door_uv and item_bot_ratio < 0.82:
             return "KAPI ÖNÜ ENGELLİ!"
 
+        # Pencere alanı kontrolü: alçak eşyalar (ör. pencere altı koltuk) denizlik altında kalıyorsa izin verilir
         win = self.get_window_uv_zone()
         overlaps_win_uv = (
             (u + half_u > win["u_min"]) and (u - half_u < win["u_max"])
@@ -144,10 +153,11 @@ class RoomArchitecture:
         dx, dy, dz = [float(v) for v in item_dims]
         rx_norm = (float(sx) - cx) / max(1.0, scale)
 
+        # Eşyanın tavanı aşmayacak biçimde çıkabileceği azami/asgari ekran yüksekliği (piksel)
         max_elev = max(24.0, (H * scale - 0.85 * dy * float(item_scale)) * cos_x)
         min_elev = 4.0
 
-        # Aday 1: Arka X-duvarı
+        # Aday 1: Arka X-duvarı (eşyanın kalınlığı kadar duvardan öne çekip duvar boyunca kenar payı uygula)
         inset_u = min(0.08, max(0.012, (0.44 * dz * float(item_scale)) / max(1.0, W * scale)))
         u_xwall = -bx * (0.495 - inset_u)
         x3d_xw = -u_xwall * W
@@ -159,7 +169,7 @@ class RoomArchitecture:
             u_xwall, v_xwall, sx, sy, ground_offset_y, min_elev, max_elev, w, h
         )
 
-        # Aday 2: Arka Z-duvarı
+        # Aday 2: Arka Z-duvarı (benzer biçimde duvardan iç pay ve yatay köşe payı hesapla)
         inset_v = min(0.08, max(0.012, (0.44 * dz * float(item_scale)) / max(1.0, D * scale)))
         v_zwall = -bz * (0.495 - inset_v)
         z3d_zw = -v_zwall * D
@@ -171,6 +181,7 @@ class RoomArchitecture:
             u_zwall, v_zwall, sx, sy, ground_offset_y, min_elev, max_elev, w, h
         )
 
+        # İmlece ekran mesafesi daha küçük olan duvarı seç ve eşyayı o duvara paralel döndür
         if x_wall[3] <= z_wall[3]:
             rot_y = 125.0 if bx < 0.0 else 305.0
             wall_lbl = "KAPI DUVARI" if bx < 0.0 else "YAN DUVAR"
@@ -184,10 +195,12 @@ class RoomArchitecture:
 
         gx, pos_y, elevation, _ = mount
         g1, g2 = self._wall_mount_guides(guide_uvs, ground_offset_y, elevation, w, h)
+        # Standart 270 cm tavan yüksekliği referansıyla yerden yüksekliği cm cinsine çevir
         height_cm = int(round((elevation / max(1.0, H * scale * cos_x)) * 270.0))
         return float(gx), float(pos_y), float(elevation), rot_y, wall_lbl, g1, g2, height_cm
 
     def _score_wall_mount(self, u, v, sx, sy, ground_offset_y, min_elev, max_elev, w, h):
+        """Aday duvar (u, v) noktası için dikey yüksekliği sınırlar ve imlece kare uzaklığı hesaplar."""
         gx, gy = self.room_uv_to_screen(u, v, w=w, h=h)
         pos_y = gy - float(ground_offset_y)
         elevation = max(min_elev, min(max_elev, pos_y - float(sy)))
@@ -196,5 +209,6 @@ class RoomArchitecture:
         return gx, pos_y, elevation, distance_squared
 
     def _wall_mount_guides(self, guide_uvs, ground_offset_y, elevation, w, h):
+        """Duvar montajı sırasında çizilen yatay hizalama kılavuz çizgisinin iki uç ekran noktasını döner."""
         guide_points = (self.room_uv_to_screen(u, v, w=w, h=h) for u, v in guide_uvs)
         return tuple((x, y - float(ground_offset_y) - elevation) for x, y in guide_points)

@@ -1,11 +1,21 @@
-"""Yalnızca sağ el hava faresi imleç girdileri."""
+"""
+Sağ El Hava Faresi Girdi Modülü
+Sağ elin imleç konumunu, çimdik başlangıç/bırakma filtrelerini ve bekleme (dwell)
+zamanlayıcılarını koordine ederek arayüz ve sahne etkileşimlerini sürer.
+"""
 
 import math
 import time
 
 
+from src.pointer_filter import map_ergonomic_screen_point
+
+
 class PointerInput:
+    """StudioController için sağ el imleç takibi, çimdik süzgeci ve bekleme (dwell) karışım sınıfı."""
+
     def process_pointer(self, right_hand, left_hand, tracker, base_bg, w, h):
+        """Tek karede sağ el imlecini okur; çekmece jesti, bekleme tetikleri, tıklama ve sahne etkileşimini sırayla işler."""
         self._reset_pointer_frame()
         now = time.time()
         if right_hand is None or tracker is None:
@@ -44,24 +54,33 @@ class PointerInput:
 
         self.drawer.update_scroll(self.cursor_pos)
 
+        # Öncelik sırası: üst araç çubuğu -> sürükleme bırakma -> çekmece ve çıkış beklemeleri -> tıklama -> sahne
         self._update_toolbar_hover()
         hovered_menu_btn = self._find_hovered_menu_btn(self.cursor_pos)
         self._update_toolbar_dwell(hovered_menu_btn, is_pinching, base_bg)
         self._release_pointer_drag(pinch_released, scaling)
         self._update_drawer_dwell(is_pinching)
+        self._update_exit_room_dwell(hovered_menu_btn, is_pinching)
 
         if pinch_clicked and not scaling and now >= self._drawer_gesture_lock_until:
             self._handle_primary_click(base_bg, w, h)
         self._update_scene_pointer(is_pinching, hovered_menu_btn, w, h)
 
     def _reset_pointer_frame(self):
+        """Her karenin başında geçici imleç, vurgu ve kılavuz çizgisi durumlarını sıfırlar."""
         self.cursor_state = "DEFAULT"
         self.dwell_progress = 0.0
         self.cursor_pos = None
         self.active_guides = []
         self.hovered_scene_item = None
+        self.exit_hovered = False
+        self.exit_dwell_progress = 0.0
 
     def _read_pointer(self, right_hand, tracker, w=1280, h=720):
+        """
+        Sağ el eklemlerinden yumuşatılmış imleç konumunu ve gürültüsüz çimdik olaylarını üretir.
+        Dönüş: (fingers, is_pinching, pinch_clicked, pinch_released).
+        """
         fingers = tracker.get_fingers_up(right_hand)
 
         palm_pt = tracker.get_stable_palm_anchor(right_hand) if hasattr(tracker, "get_stable_palm_anchor") else None
@@ -116,12 +135,7 @@ class PointerInput:
 
         # Canlı kamerada sağ elin göğüs önüne (sola) doğal erişim aralığını tüm ekrana yay
         if not isinstance(tracker, type):
-            x_min, x_max = w * 0.16, w * 0.88
-            y_min, y_max = h * 0.10, h * 0.84
-            raw_cx = (raw_cx - x_min) / max(1.0, (x_max - x_min)) * w
-            raw_cy = (raw_cy - y_min) / max(1.0, (y_max - y_min)) * h
-            raw_cx = max(0.0, min(float(w - 1), raw_cx))
-            raw_cy = max(0.0, min(float(h - 1), raw_cy))
+            raw_cx, raw_cy = map_ergonomic_screen_point(raw_cx, raw_cy, w, h)
 
         self.cursor_pos = self.cursor.update((raw_cx, raw_cy))
 
@@ -139,6 +153,7 @@ class PointerInput:
             else:
                 self._right_release_streak = 0
 
+        # Çimdik durum makinesi: sürüklerken anlık parmak açılmasını 3 kare tolere et, başlangıçta ardışık kare iste
         if self.was_pinching_prev:
             if raw_pinching:
                 is_pinching = True
@@ -159,6 +174,7 @@ class PointerInput:
         return fingers, is_pinching, pinch_clicked, pinch_released
 
     def _prepare_pointer_drag(self, pinch_clicked):
+        """Sol el ölçekleme/döndürme moduyla çakışmayı yönetir ve gerekirse tutma ofsetini günceller."""
         is_scaling_active_or_cooldown = self.is_scaling_mode or (time.time() < self.scaling_cooldown_until)
         if pinch_clicked and self.is_scaling_mode:
             self.finish_left_hand_scaling()
@@ -171,6 +187,7 @@ class PointerInput:
         return is_scaling_active_or_cooldown
 
     def _update_toolbar_hover(self):
+        """Çekmece kapalıyken imlecin üst araç çubuğundaki hangi düğme üzerinde olduğunu belirler."""
         self.hovered_toolbar_btn = None
         if not self.drawer.is_open and self.cursor_pos is not None:
             for tb in self.toolbar_buttons:
@@ -180,6 +197,7 @@ class PointerInput:
                     break
 
     def _update_toolbar_dwell(self, hovered_menu_btn, is_pinching, base_bg):
+        """Üst araç çubuğu düğmesi üzerinde çimdiksiz bekleyerek eylem tetiklenmesini yönetir."""
         if hovered_menu_btn is None and self.hovered_toolbar_btn is not None and self.held_item is None and not is_pinching:
             self.cursor_state = "DWELL"
             t_prog, t_trig = self.toolbar_dwell_timer.update(self.cursor_pos, self.hovered_toolbar_btn["id"])
@@ -191,6 +209,11 @@ class PointerInput:
             self.toolbar_dwell_timer.reset()
 
     def _release_pointer_drag(self, pinch_released, is_scaling_active_or_cooldown):
+        """
+        Çimdik bırakıldığında eşyayı serbest bırakır.
+        Yeterli süre (>=0.32 sn) veya mesafe (>=20 px) sürüklendiyse bırakılır; kısa dokunuşsa
+        tıkla-taşı moduna geçerek eşya bir sonraki çimdik tıklamasına kadar elde kalır.
+        """
         if pinch_released and self.held_item is not None and not is_scaling_active_or_cooldown:
             drag_dist = 0.0
             if self._grab_cursor_origin is not None and self.cursor_pos is not None:
@@ -204,7 +227,39 @@ class PointerInput:
             else:
                 self.grabbed_via_pinch = False
 
+    def _update_exit_room_dwell(self, hovered_menu_btn, is_pinching):
+        """Sol alttaki 'ODADAN ÇIK' düğmesi üzerinde 2 sn bekleme ile otomatik kayıtlı çıkışı yönetir."""
+        can_use_exit = (
+            not self.drawer.is_open
+            and self.held_item is None
+            and not self.menu_open
+            and hovered_menu_btn is None
+            and self.hovered_toolbar_btn is None
+            and self.is_over_exit_button(self.cursor_pos)
+        )
+        if not can_use_exit:
+            self.exit_hovered = False
+            self.exit_dwell_progress = 0.0
+            self.exit_dwell_timer.reset()
+            return
+
+        self.exit_hovered = True
+        if is_pinching:
+            self.exit_dwell_progress = 0.0
+            self.exit_dwell_timer.reset()
+            return
+
+        self.cursor_state = "DWELL"
+        prog, trig = self.exit_dwell_timer.update(self.cursor_pos, "EXIT_ROOM")
+        self.dwell_progress = prog
+        self.exit_dwell_progress = prog
+        rem = max(0.0, self.exit_dwell_timer.target_time * (1.0 - prog))
+        self.current_mode = f"ODADAN ÇIKILIYOR ({rem:.1f} sn)"
+        if trig:
+            self.save_and_exit_room()
+
     def _update_drawer_dwell(self, is_pinching):
+        """Çekmece açıkken katalog kartı/gezinme beklemelerini, kapalıyken çekmece kulpu beklemesini yönetir."""
         if self.drawer.is_open and self.held_item is None and not is_pinching:
             self._handle_drawer_dwell()
         elif not self.drawer.is_open and self.held_item is None and not is_pinching and not self.menu_open and self.hovered_toolbar_btn is None:
@@ -224,6 +279,7 @@ class PointerInput:
             self.drawer_nav_dwell_timer.reset()
 
     def _handle_drawer_dwell(self):
+        """Açık çekmecede kenar kaydırma, mobilya kartı seçimi, sayfa/kategori geçişi ve kapatma beklemelerini işler."""
         if self.drawer.edge_scroll_dir != 0:
             self.card_dwell_timer.reset()
             self.drawer_nav_dwell_timer.reset()

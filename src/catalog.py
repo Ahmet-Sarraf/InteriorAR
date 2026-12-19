@@ -40,6 +40,7 @@ def format_turkish_name(raw_name):
     if raw_name in EXACT_TURKISH_NAMES:
         return EXACT_TURKISH_NAMES[raw_name]
 
+    # camelCase, kısaltma ve sayı parçalarını ayırarak kelime bazlı Türkçe karşılık üret
     words = re.findall(r'[A-Z]?[a-z]+|[A-Z]+(?=[A-Z][a-z]|\d|\W|$)|\d+', raw_name)
     if not words:
         return raw_name
@@ -59,6 +60,7 @@ def format_turkish_name(raw_name):
 
 def determine_category(raw_name):
     """Model adını iç mimari kategorilerinden birine sınıflandırır."""
+    # Öncelik sırası önemlidir: örn. mutfak masaları 'Mutfak & Banyo', çalışma lambaları 'Aydınlatma & Dekor' altına düşer
     lower = raw_name.lower()
     if any(k in lower for k in ('chair', 'sofa', 'lounge', 'couch', 'bench', 'stool')):
         return 'Koltuk & Oturma'
@@ -81,6 +83,7 @@ def determine_category(raw_name):
 
 def determine_scale(raw_name):
     """Model türüne göre orantılı varsayılan 3B piksel ölçeği atar."""
+    # OBJ modelleri birim küpe normalize edildiği için gerçek hayattaki göreceli boyutlar burada piksel ölçeğiyle verilir
     lower = raw_name.lower()
     if 'lamp' in lower:
         return 78.0 if any(k in lower for k in ('table', 'wall', 'ceiling')) else 142.0
@@ -180,6 +183,7 @@ class AssetCatalog:
             if asset_id in EXCLUDED_STRUCTURAL_IDS:
                 continue
 
+            # Kenney izometrik 2B paketinde güneydoğu (_SE) açısı tercih edilir, yoksa düz ad denenir
             obj_path = os.path.join(self.models_dir, f"{asset_id}.obj")
             icon_path = os.path.join(self.icons_dir, f"{asset_id}_SE.png")
             if not os.path.exists(icon_path):

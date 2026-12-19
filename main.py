@@ -15,6 +15,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from src.controller import StudioController
 from src.hand_tracker import HandTracker
+from src.home_screen import HomeScreen
 from src.image_processing import enhance_low_light_clahe
 from src.room_selector import RoomSelector
 
@@ -25,14 +26,16 @@ def _print_startup_banner():
     print("  InteriorAR Studio: Sadece El Hareketli 3B İç Mekan Tasarım Stüdyosu")
     print("=" * 76)
     print("Kontroller (Sağ El & Sol El Görev Ayrımı):")
-    print("  - AÇILIŞ EKRANI                : Sağ El (Çimdik veya 0.9 sn Bekleme) ile Oda Seçimi")
+    print("  - ANA SAYFA (EV PAKETLERİ)     : Yeni Ev Paketi Oluştur veya Mevcut Pakete Gir (1.8 sn Bekle / Sabit Çimdik)")
+    print("  - PAKET İÇİ (6 ODA)            : Oda Seç veya ← GERİ ile Diğer Paketlere Dön")
     print("  - SAĞ EL (İşaret/Çimdik)       : İmleç, Mobilya Tutma/Taşıma, Çekmece, Palet ve Üst Butonlar")
+    print("  - ODADAN ÇIKIŞ (OTO-KAYIT)     : Sol alt 'ODADAN ÇIK' üzerinde 2 sn bekle -> Kaydet & Paket Odalarına Dön")
     print("  - SOL EL (Basılı Tut + Sürükle): Yukarı/Aşağı -> BÜYÜT/KÜÇÜLT | Sağa/Sola -> 360° DÖNDÜR")
-    print("  - Üst Araç Çubuğu              : SİL, BOŞ ODA, GERİ AL, İLERİ AL, KAYDET, YÜKLE, FOTO")
     print("  - Çıkış                        : Q veya ESC")
     print("=" * 76)
 
 
+# Ana tasarım tuvali çözünürlüğü ve el takibi için küçültülmüş kamera işleme çözünürlüğü
 STUDIO_W = 1280
 STUDIO_H = 720
 VISION_W = 640
@@ -45,6 +48,7 @@ def _open_camera():
     if not cap.isOpened():
         cap.release()
         return None
+    # Kuyruk birikmesini önleyip anlık görüntü almak için tampon boyutunu 1 karede tut
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     cap.set(cv2.CAP_PROP_FPS, 60)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 960)
@@ -53,6 +57,7 @@ def _open_camera():
 
 
 def _read_camera_frame(cap, target_size=(VISION_W, VISION_H)):
+    """Kameradan tek kare okur, kullanıcıya doğal gelmesi için yatay aynalar ve hedef boyuta ölçekler."""
     ret, raw_frame = cap.read()
     if not ret or raw_frame is None:
         return None
@@ -67,6 +72,7 @@ class _CameraStream:
     """Ana çizim döngüsünü cap.read() üzerinde bekletmemek için arka planda en güncel kareyi okur."""
 
     def __init__(self, cap):
+        """İlk kareyi senkron okur ve sürekli yakalama iş parçacığını (daemon) başlatır."""
         self._cap = cap
         self._lock = threading.Lock()
         self._running = True
@@ -76,6 +82,7 @@ class _CameraStream:
         self._thread.start()
 
     def _reader_loop(self):
+        """Kamera açık olduğu sürece en yeni kareyi kilit altında günceller ve sayaç artırır."""
         while self._running:
             frame = _read_camera_frame(self._cap)
             if frame is None:
@@ -87,25 +94,30 @@ class _CameraStream:
                 self._frame_id += 1
 
     def get_latest(self):
+        """En son yakalanan karenin sıra numarasını ve görüntüsünü iş parçacığı güvenli biçimde döner."""
         with self._lock:
             return self._frame_id, self._frame
 
     def stop(self):
+        """Arka plan okuma döngüsünü durdurur ve kamera kaynağını serbest bırakır."""
         self._running = False
         self._thread.join(timeout=0.5)
         self._cap.release()
 
 
 def main():
-    """Uygulamanın ana döngüsünü çalıştırır."""
+    """Uygulamanın ana kamera, el takibi ve 3 aşamalı ekran durum makinesi döngüsünü çalıştırır."""
     _print_startup_banner()
     cap = _open_camera()
     if cap is None:
         print("[HATA] Web kamerası açılamadı. Bu uygulama yalnızca kamera ve el hareketleriyle çalışır.")
         return
 
+    # Ekran durum nesneleri: HomeScreen -> RoomSelector -> StudioController sırasıyla yönetilir
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    selector = RoomSelector(base_dir=base_dir, w=STUDIO_W, h=STUDIO_H)
+    home_screen = HomeScreen(base_dir=base_dir, w=STUDIO_W, h=STUDIO_H)
+    active_package = None
+    selector = None
     ctrl = None
     tracker = HandTracker(max_num_hands=2, min_detection_confidence=0.65, min_tracking_confidence=0.55)
     stream = _CameraStream(cap)
@@ -126,6 +138,7 @@ def main():
                 print("[HATA] Kameradan görüntü alınamadı, uygulamadan çıkılıyor.")
                 break
 
+            # Yeni kamera karesi gelmediyse aynı kareyi tekrar işlemeden pencere olaylarını dinle
             if frame_id == last_frame_id:
                 raw_key = cv2.waitKey(1)
                 key = -1 if raw_key < 0 else (raw_key & 0xFFFF if raw_key > 0xFFFF else raw_key)
@@ -138,6 +151,7 @@ def main():
                 time.sleep(0.001)
                 continue
 
+            # Anlık kare süresinden üstel hareketli ortalama (EMA) ile yumuşatılmış FPS hesapla
             last_frame_id = frame_id
             curr_time = time.perf_counter()
             dt = curr_time - prev_time
@@ -145,31 +159,85 @@ def main():
             if dt > 0:
                 fps = 0.88 * fps + 0.12 * (1.0 / dt)
 
+            # Karanlık ortamlarda el tespitini güçlendir ve sağ/sol eli tuval koordinatlarına ayır
             proc_frame, clahe_applied, _ = enhance_low_light_clahe(raw_frame)
             tracker.process(proc_frame)
             right_hand, left_hand = tracker.get_separated_hands((STUDIO_H, STUDIO_W))
 
-            if ctrl is None:
+            # Durum 1: Ana Sayfa (Ev Paketleri seçimi veya yeni paket oluşturma)
+            if ctrl is None and selector is None:
+                home_screen.clahe_applied = clahe_applied
+                home_evt = home_screen.update(right_hand, tracker)
+                if home_evt is not None and home_evt[0] == "OPEN_PACKAGE":
+                    pkg_id = home_evt[1]
+                    active_package = home_screen.manager.get_package(pkg_id)
+                    pkg_name = active_package["name"] if active_package else pkg_id
+                    print(f"[INFO] Ev paketi açıldı: {pkg_name} ({pkg_id})")
+                    selector = RoomSelector(
+                        base_dir=base_dir,
+                        w=STUDIO_W,
+                        h=STUDIO_H,
+                        package_id=pkg_id,
+                        package_name=pkg_name,
+                        show_back_button=True,
+                    )
+                    # Ekran geçişinde basılı kalan çimdik hareketinin yeni ekranda yanlış tıklama yapmasını önle
+                    selector.was_pinching_prev = home_screen.was_pinching_prev
+                    selector.clahe_applied = clahe_applied
+                    display_frame = selector.render(proc_frame, tracker, (right_hand, left_hand), fps)
+                else:
+                    display_frame = home_screen.render(proc_frame, tracker, (right_hand, left_hand), fps)
+            # Durum 2: Seçilen ev paketi içindeki 6 odadan birini seçme ekranı
+            elif ctrl is None and selector is not None:
                 selector.clahe_applied = clahe_applied
-                chosen_room_id = selector.update(right_hand, tracker)
-                if chosen_room_id is not None:
-                    ctrl = StudioController(base_dir=base_dir, room_id=chosen_room_id)
+                sel_result = selector.update(right_hand, tracker)
+                if sel_result == RoomSelector.BACK_ACTION:
+                    was_pinch = selector.was_pinching_prev
+                    selector = None
+                    active_package = None
+                    home_screen.refresh(reset_guard=True)
+                    home_screen.was_pinching_prev = was_pinch
+                    home_screen.clahe_applied = clahe_applied
+                    print("[INFO] Ev paketleri ana sayfasına dönüldü.")
+                    display_frame = home_screen.render(proc_frame, tracker, (right_hand, left_hand), fps)
+                elif sel_result is not None:
+                    pkg_id = active_package["id"] if active_package else None
+                    pkg_name = active_package["name"] if active_package else None
+                    ctrl = StudioController(
+                        base_dir=base_dir,
+                        room_id=sel_result,
+                        package_id=pkg_id,
+                        package_name=pkg_name,
+                        auto_load=True,
+                    )
                     ctrl.was_pinching_prev = selector.was_pinching_prev
+                    # Oda açılır açılmaz el hareketiyle çekmecenin istemeden açılmasını kısa süre kilitle
                     ctrl._drawer_gesture_lock_until = time.time() + 0.45
-                    print(f"[INFO] Seçilen oda: {ctrl.room.current_size['name']}")
+                    print(f"[INFO] Seçilen oda: {pkg_name} -> {ctrl.room.current_size['name']}")
                     base_bg = ctrl.room.get_studio_canvas(STUDIO_W, STUDIO_H)
                     display_frame = base_bg.copy()
                     ctrl.clahe_applied = clahe_applied
                     ctrl.render(display_frame, proc_frame, tracker, (right_hand, left_hand), fps)
                 else:
                     display_frame = selector.render(proc_frame, tracker, (right_hand, left_hand), fps)
+            # Durum 3: Aktif 3B oda tasarım stüdyosu (sol el dönüşüm, sağ el imleç ve yerleştirme)
             else:
                 base_bg = ctrl.room.get_studio_canvas(STUDIO_W, STUDIO_H)
                 display_frame = base_bg.copy()
                 ctrl.clahe_applied = clahe_applied
                 ctrl.process_left_hand(left_hand, tracker, frame_h=STUDIO_H, frame_w=STUDIO_W)
                 ctrl.process_pointer(right_hand, left_hand, tracker, base_bg, STUDIO_W, STUDIO_H)
-                ctrl.render(display_frame, proc_frame, tracker, (right_hand, left_hand), fps)
+                if ctrl.exit_requested:
+                    was_pinch = ctrl.was_pinching_prev
+                    exited_room = ctrl.room.preset["title"]
+                    ctrl = None
+                    print(f"[INFO] Odadan çıkıldı ve otomatik kaydedildi: {exited_room}")
+                    selector.refresh_saved_badges(reset_guard=True)
+                    selector.was_pinching_prev = was_pinch
+                    selector.clahe_applied = clahe_applied
+                    display_frame = selector.render(proc_frame, tracker, (right_hand, left_hand), fps)
+                else:
+                    ctrl.render(display_frame, proc_frame, tracker, (right_hand, left_hand), fps)
 
             cv2.imshow(window_name, display_frame)
             raw_key = cv2.waitKey(1)
@@ -181,6 +249,10 @@ def main():
                 print("[INFO] Uygulamadan çıkılıyor.")
                 break
     finally:
+        # Uygulama Q/ESC veya pencere kapatma ile sonlanırsa aktif oda tasarımını kaybetmeden kaydet
+        if ctrl is not None and not ctrl.exit_requested:
+            ctrl.save_and_exit_room()
+            print(f"[INFO] Çıkışta otomatik kaydedildi: {ctrl.room.preset['title']}")
         stream.stop()
         cv2.destroyAllWindows()
 

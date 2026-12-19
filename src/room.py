@@ -5,6 +5,8 @@ from src.room_isometric import draw_isometric_studio
 from src.room_projection import RoomProjection
 
 
+# Her standart odanın 3B boyutlarını (w, d, h), fiziksel metre ölçülerini (w_m, d_m),
+# zemin/duvar renk paletini, kapı-pencere mimarisini ve başlangıç mobilyasını tanımlayan profiller
 ROOM_PRESETS = [
     {
         "id": "standart",
@@ -344,6 +346,7 @@ ROOM_PRESETS = [
     },
 ]
 
+# Oda kimliğiyle (room_id) O(1) profil erişimi sağlayan sözlük indeksi
 ROOM_PRESET_MAP = {preset["id"]: preset for preset in ROOM_PRESETS}
 
 
@@ -356,10 +359,12 @@ class VirtualRoom(RoomProjection, RoomArchitecture):
     DEFAULT_WALL = ROOM_PRESETS[0]["wall"]
     DEFAULT_SIZE = ROOM_PRESETS[0]["size"]
 
+    # Tüm 3B oda çizimi, koordinat projeksiyonu ve mobilya yönleri bu sabit izometrik kamera açısına bağlıdır
     CAMERA_YAW = 215.0
     CAMERA_PITCH = 16.0
 
     def __init__(self, room_id=None):
+        """Verilen oda kimliğine ait profili yükler; geçersiz kimlikte varsayılan geniş salona düşer."""
         preset_id = room_id if room_id in ROOM_PRESET_MAP else self.DEFAULT_ROOM_ID
         self.room_id = preset_id
         self.preset = ROOM_PRESET_MAP[preset_id]
@@ -375,6 +380,7 @@ class VirtualRoom(RoomProjection, RoomArchitecture):
         """Verilen oda kimliği için profil sözlüğünü (yoksa varsayılanı) döner."""
         return ROOM_PRESET_MAP.get(room_id, ROOM_PRESETS[0])
 
+    # Aktif oda profilinin kamera ve mimari alt sözlüklerine salt-okunur erişim özellikleri
     @property
     def camera_yaw(self):
         return self.CAMERA_YAW
@@ -412,9 +418,11 @@ class VirtualRoom(RoomProjection, RoomArchitecture):
         return self.preset.get("starter_item")
 
     def invalidate_cache(self):
+        """Önbelleğe alınmış izometrik stüdyo tuvalini temizleyerek sonraki karede yeniden çizilmesini sağlar."""
         self._cached_studio = None
 
     def get_studio_canvas(self, w=1280, h=720):
+        """İzometrik oda arka plan tuvalini önbellekten döner; henüz üretilmediyse bir kez çizer."""
         if self._cached_studio is None:
             self._cached_studio = self.create_isometric_studio(w, h)
         return self._cached_studio
@@ -437,6 +445,7 @@ class VirtualRoom(RoomProjection, RoomArchitecture):
             + (float(base_sz["d"]) * float(base_sz["scale"])) / float(base_sz["d_m"])
         )
         ratio = self.get_px_per_meter() / max(1.0, base_ppm)
+        # Aşırı küçük veya aşırı büyük mobilya başlangıç ölçeğini önlemek için çarpanı sınırla
         return max(0.85, min(1.38, ratio))
 
     def get_cm_per_3d_px(self):
@@ -444,4 +453,5 @@ class VirtualRoom(RoomProjection, RoomArchitecture):
         return 100.0 / max(1.0, self.get_px_per_meter())
 
     def create_isometric_studio(self, w=1280, h=720):
+        """Odanın tüm mimari katmanlarını sıfırdan çizip BGR tuval görüntüsü olarak döner."""
         return draw_isometric_studio(self, w, h)

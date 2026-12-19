@@ -5,6 +5,8 @@ from src.draw_utils import blend_rect
 from src.text_renderer import put_text, get_text_size
 
 class FeedbackOverlay:
+    """Üst HUD, durum bandı, PiP kamera önizlemesi ve sol el dönüşüm kadranı çizim mixin sınıfı."""
+
     @classmethod
     def draw_hud(cls, frame, fps, mode_text):
         """Yarı saydam cam görünümlü üst durum çubuğunu ve FPS sayacını çizer."""
@@ -96,6 +98,7 @@ class FeedbackOverlay:
 
     @staticmethod
     def _draw_idle_hand(frame, lx, ly, item_pos, item_name):
+        """Sol el çimdik yapmadan hazır beklerken hedef mobilyaya bağlantı çizgisi ve kullanım ipucunu çizer."""
         h, w = frame.shape[:2]
         if item_pos is not None:
             ix, iy = int(item_pos[0]), int(item_pos[1])
@@ -120,6 +123,7 @@ class FeedbackOverlay:
 
     @staticmethod
     def _draw_hand_background(frame, lx, ly, item_pos, compass_r):
+        """Aktif sol el kadranının koyu dairesel tabanını ve hedef mobilyaya yarı saydam bağlantı çizgisini çizer."""
         h, w = frame.shape[:2]
         pad = compass_r + 6
         if item_pos is not None:
@@ -142,6 +146,7 @@ class FeedbackOverlay:
 
     @staticmethod
     def _draw_hand_anchor(frame, lx, ly, anchor_pt, active_axis):
+        """Çimdik başlangıç çapası (anchor) ile güncel el konumu arasındaki kilitli eksen kılavuz rayını çizer."""
         h, w = frame.shape[:2]
         if anchor_pt is not None:
             ax, ay = int(anchor_pt[0]), int(anchor_pt[1])
@@ -157,6 +162,7 @@ class FeedbackOverlay:
 
     @staticmethod
     def _draw_hand_dial(frame, lx, ly, compass_r, deg, scale_val, active_axis):
+        """360° dönüş yayını, eş merkezli ölçek halkasını ve 4 yön ok etiketlerini çizer."""
         cv2.circle(frame, (lx, ly), compass_r, (210, 130, 255), 2, lineType=cv2.LINE_AA)
         cv2.ellipse(frame, (lx, ly), (compass_r, compass_r), 0, -90, -90 + deg, (0, 255, 170), 3, lineType=cv2.LINE_AA)
 
@@ -180,6 +186,7 @@ class FeedbackOverlay:
 
     @staticmethod
     def _draw_hand_badge(frame, lx, ly, compass_r, deg, scale_val, item_name, active_axis):
+        """Kadran üstünde seçili eşya adını, kilitli ekseni, yüzdelik ölçeği ve derece açısını gösteren rozeti çizer."""
         w = frame.shape[1]
         pct = int((scale_val / 135.0) * 100)
         axis_tag = " [BOYUT KİLİTLİ]" if active_axis == "SCALE" else (" [YÖN KİLİTLİ]" if active_axis == "ROTATE" else "")

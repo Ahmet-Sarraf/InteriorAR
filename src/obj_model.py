@@ -23,6 +23,7 @@ class OBJModel:
         self._precompute_face_attributes()
 
     def _load_obj(self, obj_path):
+        """OBJ dosyasından köşe (v), yüzey (f) ve materyal (mtllib/usemtl) tanımlarını okur."""
         if not os.path.exists(obj_path):
             raise FileNotFoundError(f"Model file not found: {obj_path}")
 
@@ -44,6 +45,7 @@ class OBJModel:
                     vx, vy, vz = float(parts[1]), float(parts[2]), float(parts[3])
                     self.vertices.append([vx, vy, vz])
                 elif parts[0] == 'f' and len(parts) >= 4:
+                    # OBJ indisleri 1-tabanlıdır; negatif indisler mevcut köşe sayısına göre sondan sayılır
                     face_v = []
                     for p in parts[1:]:
                         idx = int(p.split('/')[0])
@@ -55,6 +57,7 @@ class OBJModel:
         self.vertices = np.array(self.vertices, dtype=np.float32)
 
     def _load_mtl(self, mtl_path):
+        """MTL dosyasındaki diffuse (Kd) materyal renklerini OpenCV BGR formatına çevirerek yükler."""
         if not os.path.exists(mtl_path):
             return
         curr_mat = None
@@ -66,6 +69,7 @@ class OBJModel:
                 if parts[0] == 'newmtl' and len(parts) > 1:
                     curr_mat = parts[1]
                 elif parts[0] == 'Kd' and len(parts) >= 4 and curr_mat:
+                    # Wavefront RGB [0..1] değerlerini OpenCV BGR [0..255] aralığına dönüştür
                     r, g, b = float(parts[1]), float(parts[2]), float(parts[3])
                     self.materials[curr_mat] = (int(b * 255), int(g * 255), int(r * 255))
 
@@ -86,13 +90,15 @@ class OBJModel:
         # Normalize edilmiş 3B sınır boyutları (genişlik X, yükseklik Y, derinlik Z)
         self.dimensions = (max_vals - min_vals) / (scale if scale > 0 else 1.0)
 
-        # Zemin düzleminde (y = -dy/2) gerçek 2B XZ dışbükey zarf (convex hull) taban izini hesapla
+        # Zemin düzleminde (y = -dy/2) gerçek 2B XZ dışbükey zarf (convex hull) taban izini hesapla.
+        # cv2.convexHull sayısal kararlılığı için noktalar geçici olarak 1000x ölçeklenir.
         dx, dy, dz = self.dimensions
         y_floor = -float(dy) * 0.5
         xz_pts = (self.vertices[:, [0, 2]] * 1000.0).astype(np.float32)
         if len(xz_pts) >= 3:
             hull = cv2.convexHull(xz_pts)
             if hull is not None and len(hull) >= 3:
+                # Taban izini hafifçe içe daraltıp (%96) merkez ofseti ekleyerek aşırı agresif çarpışma önlenir
                 hull_xz = (hull.reshape(-1, 2) / 1000.0) * 0.96
                 ox, oz = -0.025 * float(dx), -0.025 * float(dz)
                 y_col = np.full((len(hull_xz), 1), y_floor, dtype=np.float32)
@@ -122,6 +128,7 @@ class OBJModel:
             pts = self.vertices[face]
             centroids[i] = np.mean(pts, axis=0)
 
+            # İlk 3 köşenin vektörel çarpımıyla yüzey normalini hesapla; dejenere yüzeylerde +Y kullan
             v0, v1, v2 = pts[0], pts[1], pts[2]
             n = np.cross(v1 - v0, v2 - v0)
             norm_len = float(np.linalg.norm(n))
@@ -130,6 +137,7 @@ class OBJModel:
             else:
                 normals[i] = (0.0, 1.0, 0.0)
 
+            # Metal ve cam materyaller boyama dışı bırakılır ve parlaklık (specular) efekti alır
             mat_name = self.face_materials[i]
             base_colors[i] = self.materials.get(mat_name, (180, 180, 180))
             paintable[i] = (not mat_name) or ('metal' not in mat_name.lower() and 'glass' not in mat_name.lower())

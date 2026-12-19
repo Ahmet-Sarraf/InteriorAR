@@ -4,16 +4,20 @@ import cv2
 import numpy as np
 from src.text_renderer import put_text, get_text_size
 
+# 3 noktalı stüdyo aydınlatması için normalize edilmiş yön vektörleri (ana ışık, dolgu, yarım vektör)
 _KEY_DIR = np.array([0.35, 0.82, 0.45], dtype=np.float32)
 _KEY_DIR /= float(np.linalg.norm(_KEY_DIR))
 _FILL_DIR = np.array([-0.25, 0.30, 0.92], dtype=np.float32)
 _FILL_DIR /= float(np.linalg.norm(_FILL_DIR))
 _HALF_VEC = np.array([0.22, 0.55, 0.80], dtype=np.float32)
 _HALF_VEC /= float(np.linalg.norm(_HALF_VEC))
+# Dolgu ışığına hafif sıcak/soğuk ton ayrımı kazandıran BGR çarpanı
 _FILL_TINT = np.array([[0.90, 0.96, 1.04]], dtype=np.float32)
 
 
 class FurnitureRender:
+    """FurnitureItem için 3B projeksiyon, aydınlatma, taban izi ve durum rozeti çizim mixin sınıfı."""
+
     def _compute_frame_transform(self, frame_shape):
         """3B model köşelerini 2B ekran uzayına izdüşürür ve etkileşim sınır kutusunu günceller."""
         h, w = frame_shape[:2]
@@ -37,6 +41,7 @@ class FurnitureRender:
             [0.0, sin_x, cos_x],
         ], dtype=np.float32)
 
+        # Önce Y (yatay yön), ardından sabit 16° X (izometrik eğim) dönüşünü uygula
         R = Rx @ Ry
         rot_v = self.model.vertices @ R.T
         screen_x = rot_v[:, 0] * self.scale + self.pos[0]
@@ -72,6 +77,7 @@ class FurnitureRender:
         rot_sh = base_ring @ R.T
         sh_x = rot_sh[:, 0] * self.scale + self.pos[0]
 
+        # Taban halkasını y=0 merkezine kaydırarak eşyanın pos[1] etrafında çarpışma kutusu üret
         y_floor_val = -float(self.model.dimensions[1]) * 0.5
         center_y_shift = -cos_x * y_floor_val * self.scale
         fx1 = float(np.min(sh_x))
@@ -85,6 +91,7 @@ class FurnitureRender:
         n_room = rot_normals_room[visible_indices]
         n_cam = rot_normals_cam[visible_indices]
 
+        # Ana ışık, dolgu ışığı ve yarımküre ortam gölgelemesi (hemisphere AO) bileşenleri
         key_diff = np.clip(n_room @ _KEY_DIR, 0.0, 1.0)
         fill_diff = np.clip(n_room @ _FILL_DIR, 0.0, 1.0)
         hemi_ao = 0.38 + 0.14 * np.clip(n_room[:, 1], -0.5, 1.0)
@@ -101,6 +108,7 @@ class FurnitureRender:
         )
         shaded = colors * np.clip(light_rgb, 0.28, 1.18)
 
+        # Metal/cam gibi yansıtıcı yüzeylere Blinn-Phong parlaklık vurgusu ekle
         if hasattr(self.model, "face_specular"):
             spec_mask = self.model.face_specular[visible_indices]
             if np.any(spec_mask):
@@ -110,6 +118,7 @@ class FurnitureRender:
         return np.clip(shaded, 0, 255).astype(np.uint8)
 
     def _draw_item_badge(self, frame, show_lock_badge=False, room=None, is_hovered=False):
+        """Eşyanın üst kenarına öncelik sırasına göre kilit, engel, çarpışma, ölçü veya isim rozeti çizer."""
         y1 = self.bounding_box[1]
         if self.is_locked and (show_lock_badge or self.is_grabbed):
             self._draw_badge_box(
@@ -146,6 +155,7 @@ class FurnitureRender:
 
     @staticmethod
     def _draw_badge_box(frame, center_x, top_y, text, font_scale, thickness, bg_col, text_col, border_col=None, pad_x=5, pad_y=3):
+        """Ekran sınırlarına taşmadan ortalanmış tek satırlık durum etiketi kutusu çizer."""
         w = frame.shape[1]
         (tw, th), _ = get_text_size(text, font_scale, thickness)
         tx = max(6, min(w - tw - 10, int(center_x) - tw // 2))
@@ -167,11 +177,13 @@ class FurnitureRender:
         rot_normals_room = self.model.face_normals @ Ry.T
         rot_normals_cam = rot_normals_room @ Rx.T
 
+        # Arka yüz eleme (backface culling): kameraya bakan yüzeyleri (-0.08 toleransla) seç
         visible_mask = rot_normals_cam[:, 2] >= -0.08
         visible_indices = np.nonzero(visible_mask)[0]
         if len(visible_indices) == 0:
             visible_indices = np.arange(len(self.model.faces))
 
+        # Ressam algoritması (painter's algorithm): yüzeyleri kamera derinliğine göre arkadan öne sırala
         face_depths = (self.model.face_centroids @ R[2, :]) + 0.015 * self.model.face_normals[:, 1]
         vis_depths = face_depths[visible_indices]
         sorted_vis = visible_indices[np.argsort(vis_depths)]

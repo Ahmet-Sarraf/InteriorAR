@@ -1,4 +1,8 @@
-"""3B stüdyo çizim sırası ve ekran üstü katmanları."""
+"""
+3B Stüdyo Çizim (Render) Modülü
+Oda fiziği, 3B mobilyalar, düzenleme araçları, HUD, canlı kamera önizlemesi (PiP)
+ve hava faresi imlecini alttan üste doğru katman sırasıyla tuvale çizer.
+"""
 
 import time
 import cv2
@@ -8,7 +12,10 @@ from src.ui import UIOverlay
 
 
 class StudioRender:
+    """StudioController için katmanlı sahne ve arayüz çizim karışım sınıfı."""
+
     def render(self, display_frame, proc_frame, tracker, hands, fps):
+        """Kareyi alttan üste (sahne -> kontroller -> HUD -> PiP kamera -> imleç) katman sırasıyla çizer."""
         self._expire_status()
         self._render_scene(display_frame)
         self._render_editor_controls(display_frame)
@@ -17,13 +24,16 @@ class StudioRender:
         self._render_cursor(display_frame)
 
     def _expire_status(self):
+        """Geçici başarı/uyarı bildirimlerini 3.5 sn sonra varsayılan kullanım ipucuna döndürür."""
         if self.status_type in ("SUCCESS", "WARNING") and time.time() - self.status_timer > 3.5:
+            prefix = f"{self.package_name} • {self.room.preset['title']} | " if self.package_name else ""
             self.set_status(
-                "SAĞ EL: İmleç/Tut/Taşı | SOL EL (Çimdik Basılı Tut): Yukarı/Aşağı Boyut, Sağa/Sola 360° Yön",
+                f"{prefix}SAĞ EL: İmleç/Tut/Taşı | SOL EL: Boyut & 360° Yön | Çıkış: Sol altta 2 sn bekle",
                 "INFO",
             )
 
     def _render_scene(self, display_frame):
+        """Sahne fiziğini günceller, mimari bölgeleri/hizalama çizgilerini ve tüm 3B mobilyaları çizer."""
         update_scene_physics(self.scene_items, room=self.room)
         UIOverlay.draw_architectural_zones(display_frame, self.room, self.scene_items)
         if self.active_guides:
@@ -40,6 +50,7 @@ class StudioRender:
         )
 
     def _render_editor_controls(self, display_frame):
+        """Ayar paleti, çöp kutusu, oda çıkış düğmesi, mobilya çekmecesi ve sol el kontrol göstergesini çizer."""
         if self.menu_open and self.active_menu_item and self.active_menu_item in self.scene_items:
             menu_anchor = (
                 self.active_menu_item.pos[0],
@@ -54,6 +65,14 @@ class StudioRender:
 
         is_trash_hovered = self.trash_can.contains_point(self.cursor_pos) if self.held_item is not None else False
         self.trash_can.draw(display_frame, is_holding=(self.held_item is not None), is_hovered=is_trash_hovered)
+        if not self.drawer.is_open and self.held_item is None:
+            UIOverlay.draw_exit_room_button(
+                display_frame,
+                self.exit_button_bbox,
+                is_hovered=self.exit_hovered,
+                progress=self.exit_dwell_progress,
+                dwell_seconds=self.exit_dwell_timer.target_time,
+            )
         self.drawer.draw(display_frame, cursor_pos=self.cursor_pos)
 
         if self.left_ctrl_pt is not None and self.target_scale_item is not None and not self.drawer.is_open:
@@ -74,6 +93,7 @@ class StudioRender:
             )
 
     def _render_hud(self, display_frame, fps):
+        """FPS/mod göstergesini, alt durum bandını, üst araç çubuğunu ve oda özet rozetini çizer."""
         UIOverlay.draw_hud(display_frame, fps, self.current_mode)
         UIOverlay.draw_status_banner(display_frame, self.status_message, status_type=self.status_type)
         self.toolbar_buttons, self.hovered_toolbar_btn = UIOverlay.draw_top_toolbar(
@@ -86,6 +106,7 @@ class StudioRender:
         UIOverlay.draw_room_summary_badge(display_frame, self.scene_items, self.room, drawer_open=self.drawer.is_open)
 
     def _render_camera_feedback(self, display_frame, proc_frame, tracker, hands):
+        """Sağ üst köşeye iskelet çizimli canlı kamera önizleme penceresini (PiP) yerleştirir."""
         w = display_frame.shape[1]
         if tracker is not None and proc_frame is not None:
             pip_view = cv2.resize(proc_frame, (360, 230), interpolation=cv2.INTER_LINEAR)
@@ -93,6 +114,7 @@ class StudioRender:
             UIOverlay.draw_pip_camera(display_frame, pip_view, pos=(w - 195, 52), size=(180, 115), clahe_active=self.clahe_applied)
 
     def _render_cursor(self, display_frame):
+        """En üst katman olarak sağ el hava faresi imlecini ve bekleme ilerleme halkasını çizer."""
         if self.cursor_pos is not None:
             holding_name = self.held_item.name if self.held_item is not None else None
             self.cursor.draw(display_frame, state=self.cursor_state, progress=self.dwell_progress, holding_item_name=holding_name)

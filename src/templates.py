@@ -13,32 +13,63 @@ from src.text_renderer import put_text
 
 
 class SceneHistory:
-    """Undo/Redo geçmişini, tek dosyalı JSON kaydını ve temiz fotoğraf çıktısını yönetir."""
+    """Undo/Redo geçmişini, oda/paket bazlı JSON kaydını ve temiz fotoğraf çıktısını yönetir."""
 
-    def __init__(self, base_dir, max_steps=30, room_id="standart"):
+    def __init__(self, base_dir, max_steps=30, room_id="standart", package_id=None):
         self.base_dir = base_dir
         self.max_steps = max_steps
         self.room_id = room_id or "standart"
+        self.package_id = package_id
         self.undo_stack = []
         self.redo_stack = []
-        self.designs_dir = os.path.join(base_dir, "designs")
+        self.designs_dir = (
+            os.path.join(base_dir, "designs", "packages", package_id)
+            if package_id
+            else os.path.join(base_dir, "designs")
+        )
         self.snapshots_dir = os.path.join(base_dir, "snapshots")
-        self.default_save_path = self.get_save_path(base_dir, self.room_id)
+        self.default_save_path = self.get_save_path(base_dir, self.room_id, package_id=self.package_id)
 
     @staticmethod
-    def get_save_path(base_dir, room_id="standart"):
-        """Oda kimliğine göre kayıt dosyası yolunu döner (standart oda için kayitli_oda.json)."""
+    def get_save_path(base_dir, room_id="standart", package_id=None):
+        """Oda ve opsiyonel ev paketi kimliğine göre kayıt dosyası yolunu döner."""
         rid = room_id or "standart"
+        if package_id:
+            return os.path.join(base_dir, "designs", "packages", package_id, f"kayitli_{rid}.json")
         fname = "kayitli_oda.json" if rid == "standart" else f"kayitli_{rid}.json"
         return os.path.join(base_dir, "designs", fname)
 
     @classmethod
-    def has_saved_design(cls, base_dir, room_id="standart"):
-        """Verilen oda için kayıtlı bir tasarım dosyası bulunup bulunmadığını döner."""
-        return os.path.exists(cls.get_save_path(base_dir, room_id))
+    def has_saved_design(cls, base_dir, room_id="standart", package_id=None):
+        """Verilen oda (ve varsa ev paketi) için kayıtlı bir tasarım dosyası bulunup bulunmadığını döner."""
+        return os.path.exists(cls.get_save_path(base_dir, room_id, package_id=package_id))
+
+    @classmethod
+    def read_saved_summary(cls, base_dir, room_id="standart", package_id=None):
+        """Kayıtlı oda dosyasının geçerliliğini, eşya sayısını ve tarihini güvenli biçimde okur."""
+        path = cls.get_save_path(base_dir, room_id, package_id=package_id)
+        if not os.path.exists(path):
+            return {"saved": False, "item_count": 0, "saved_at": ""}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+            if not isinstance(payload, (list, dict)):
+                return {"saved": False, "item_count": 0, "saved_at": ""}
+            items = payload if isinstance(payload, list) else payload.get("items", [])
+            if not isinstance(items, list):
+                return {"saved": False, "item_count": 0, "saved_at": ""}
+            saved_at = payload.get("saved_at", "") if isinstance(payload, dict) else ""
+            return {
+                "saved": True,
+                "item_count": len(items),
+                "saved_at": saved_at if isinstance(saved_at, str) else "",
+            }
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            return {"saved": False, "item_count": 0, "saved_at": ""}
 
     @staticmethod
     def _serialize_state(scene_items):
+        """Sahnedeki tüm mobilyaları Undo/Redo yığınında saklanabilir sözlük yapısına çevirir."""
         return {
             "items": [it.to_dict() for it in scene_items],
         }
@@ -46,6 +77,7 @@ class SceneHistory:
     def push_undo(self, scene_items, clear_redo=True):
         """Değişiklik öncesinde güncel sahne durumunu Undo yığınına kaydeder."""
         state = self._serialize_state(scene_items)
+        # Art arda özdeş anlık görüntülerin yığını şişirmesini engelle
         if self.undo_stack and self.undo_stack[-1] == state:
             return
         self.undo_stack.append(state)
@@ -55,6 +87,7 @@ class SceneHistory:
             self.redo_stack.clear()
 
     def _step_history(self, pop_stack, push_stack, models_dir, current_items):
+        """Undo ve Redo geçişlerinin ortak yığın değişimi ve sahne geri yükleme adımını yürütür."""
         if not pop_stack:
             return None
         if current_items is not None:
@@ -75,6 +108,7 @@ class SceneHistory:
 
     @staticmethod
     def _restore_state(state, models_dir):
+        """Serileştirilmiş sahne verisinden yalnızca diskte modeli mevcut olan mobilyaları yeniden oluşturur."""
         items_data = state if isinstance(state, list) else state.get("items", [])
         return [
             FurnitureItem.from_dict(d, models_dir)
@@ -83,10 +117,13 @@ class SceneHistory:
         ]
 
     def save_to_disk(self, scene_items, room=None):
-        """Mevcut sahneyi oda profiline ait JSON dosyasına kaydeder."""
-        os.makedirs(self.designs_dir, exist_ok=True)
+        """Mevcut sahneyi oda/paket profiline ait JSON dosyasına kaydeder."""
+        save_dir = os.path.dirname(self.default_save_path)
+        if save_dir:
+            os.makedirs(save_dir, exist_ok=True)
         payload = {
             "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "package_id": self.package_id,
             "room_id": getattr(room, "room_id", self.room_id),
             "room_name": room.current_size["name"] if room is not None else self.room_id,
             "item_count": len(scene_items),
@@ -94,7 +131,24 @@ class SceneHistory:
         }
         with open(self.default_save_path, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
+        if self.package_id:
+            self._touch_package_meta()
         return self.default_save_path
+
+    def _touch_package_meta(self):
+        """Ev paketi içindeki bir oda kaydedildiğinde paketin meta.json 'updated_at' tarihini günceller."""
+        meta_path = os.path.join(os.path.dirname(self.default_save_path), "meta.json")
+        if not os.path.exists(meta_path):
+            return
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            if isinstance(meta, dict):
+                meta["updated_at"] = time.strftime("%Y-%m-%d %H:%M")
+                with open(meta_path, "w", encoding="utf-8") as f:
+                    json.dump(meta, f, indent=2, ensure_ascii=False)
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            pass
 
     def load_from_disk(self, models_dir):
         """Kayıtlı JSON dosyasını okuyup sahneyi yükler; dosya yoksa veya bozuksa None döner."""
@@ -112,6 +166,7 @@ class SceneHistory:
         os.makedirs(self.snapshots_dir, exist_ok=True)
         clean_frame = base_canvas.copy()
 
+        # Fotoğraf çıktısında seçim tel kafesi/rozetleri görünmesin diye tutma bayrağını geçici sıfırla
         saved_grabbed = [it.is_grabbed for it in scene_items]
         for it in scene_items:
             it.is_grabbed = False

@@ -1,11 +1,18 @@
-"""Sağ el çimdik tıklamalarını arayüze ve sahneye yönlendirir."""
+"""
+Sağ El Tıklama Yönlendirme Modülü
+Onaylanan sağ el çimdik tıklamalarını öncelik sırasına göre ayar menüsü,
+araç çubuğu, mobilya çekmecesi ve 3B sahne eşyalarına dağıtır.
+"""
 
 import time
 from src.physics import find_supporting_surface
 
 
 class PointerClick:
+    """StudioController için birincil çimdik tıklaması ve eşya tutma karışım sınıfı."""
+
     def _handle_primary_click(self, base_bg, w, h):
+        """Birincil çimdik tıklamasını katman önceliğine göre (menü -> araç çubuğu -> çekmece -> sahne) yönlendirir."""
         hovered_menu_btn = self._find_hovered_menu_btn(self.cursor_pos)
         if hovered_menu_btn is not None and self.held_item is None and not self.drawer.is_open:
             self.apply_palette_button(hovered_menu_btn, cursor_pt=self.cursor_pos)
@@ -21,6 +28,11 @@ class PointerClick:
             self.set_status("Çekmece Açıldı" if self.drawer.is_open else "Çekmece Kapatıldı", "INFO")
             return
 
+        # Yanlışlıkla tek tıklamayla odadan çıkmayı önlemek için çıkış düğmesinde 2 sn bekleme hatırlat
+        if not self.drawer.is_open and self.held_item is None and not self.menu_open and self.is_over_exit_button(self.cursor_pos):
+            self.set_status("Odadan çıkmak için 'ODADAN ÇIK' üzerinde 2 sn bekleyin (otomatik kaydedilir).", "INFO")
+            return
+
         if self.drawer.is_open:
             self._click_catalog(w, h)
             return
@@ -30,6 +42,7 @@ class PointerClick:
         self._grab_hovered_item()
 
     def _click_catalog(self, w, h):
+        """Açık mobilya çekmecesinde sayfa geçişi, kategori seçimi veya yeni mobilya ekleme tıklamasını işler."""
         clicked_cat = self.drawer.check_category_click(self.cursor_pos)
         if clicked_cat == "PAGE_PREV":
             self.drawer.page_prev()
@@ -44,6 +57,7 @@ class PointerClick:
                 self.spawn_catalog_item(clicked_card, self.cursor_pos, w=w, h=h)
 
     def _grab_hovered_item(self):
+        """İmlecin altındaki mobilyayı yakalar; kilit ve bırakma soğuma süresini kontrol eder."""
         clicked_item = self._find_hit_item(self.cursor_pos)
         if not clicked_item:
             self.menu_open = False
@@ -52,6 +66,7 @@ class PointerClick:
             self.active_menu_item = clicked_item
             self.set_status(f"KİLİTLİ: {clicked_item.name} kilitli (Üzerinde bekleyip kilidi açabilirsiniz).", "WARNING")
             return
+        # Yeni bırakılan eşyanın parmak titremesiyle anında tekrar tutulmasını 0.45 sn boyunca engelle
         now_cd = time.time()
         for stale_it in [it for it, ts in self.dropped_cooldowns.items() if now_cd - ts >= 0.45]:
             self.dropped_cooldowns.pop(stale_it, None)

@@ -7,6 +7,11 @@ from src.text_renderer import put_text
 
 
 def draw_isometric_studio(room, w, h):
+    """
+    Verilen VirtualRoom profili için 3B izometrik stüdyo tuvalini katman sırasıyla çizer:
+    arka plan -> duvar/zemin kabuğu -> duvar mimarisi -> zemin derzleri -> süpürgelik ->
+    pencere, köşe gölgesi, gün ışığı -> kapı -> dış kontur ve zemin merkez çapası.
+    """
     canvas = _studio_background(w, h)
     size_info = room.current_size
     floor_info, wall_info = room.current_floor, room.current_wall
@@ -44,6 +49,7 @@ def draw_isometric_studio(room, w, h):
 
 
 def _studio_background(w, h):
+    """Stüdyo tuvali için koyu dikey degrade ve kenarlara doğru yumuşak vinyet arka planı üretir."""
     canvas = np.zeros((h, w, 3), dtype=np.uint8)
 
     y_norm = (np.arange(h, dtype=np.float32) / float(h))[:, np.newaxis]
@@ -56,6 +62,7 @@ def _studio_background(w, h):
 
 
 def _studio_projector(size_info, yaw):
+    """3B noktaları RoomProjection ile aynı yaw/pitch ortografik matrisiyle 2B piksel koordinatına çeviren fonksiyon döner."""
     pitch = 16.0
     ry, rx = math.radians(yaw), math.radians(pitch)
     cos_y, sin_y = math.cos(ry), math.sin(ry)
@@ -79,6 +86,7 @@ def _studio_projector(size_info, yaw):
 
 
 def _room_faces(prj, W, D, H, bx, bz):
+    """Zemin, iki görünür arka duvar, üst duvar kalınlıkları (T) ve alt döşeme kesitlerinin (B) 2B poligonlarını üretir."""
     fx, fz = -bx, -bz
     T, B = 0.22, 0.36
     pts_floor = prj([
@@ -133,7 +141,9 @@ def _room_faces(prj, W, D, H, bx, bz):
 
 
 def _draw_room_faces(canvas, faces, wall_info, floor_info):
+    """Döşeme kalınlığı, sağ/sol tonlanmış arka duvarlar, üst duvar kesiti ve ana zemin yüzeyini doldurur."""
     pts_floor, pts_z_wall, pts_x_wall, pts_top_z, pts_top_x, pts_slab_x, pts_slab_z = faces
+    # Ekranda solda kalan duvara daha aydınlık, sağdakine gölgeli tonu atayarak 3B derinlik ver
     z_wall_mid_sx = int(np.mean(pts_z_wall[:, 0]))
     x_wall_mid_sx = int(np.mean(pts_x_wall[:, 0]))
     if z_wall_mid_sx <= x_wall_mid_sx:
@@ -270,6 +280,7 @@ def _draw_wall_architecture(canvas, prj, W, D, H, bx, bz, wall_style, wall_info)
         cv2.fillPoly(canvas, [band_x], (158, 164, 134), lineType=cv2.LINE_AA)
 
 
+# Zemin kaplama türüne göre Z ve X eksenlerindeki derz/tahta çizgi sayıları
 _FLOOR_GRID_STEPS = {
     "parquet": (18, 8),
     "tiles": (9, 9),
@@ -279,6 +290,7 @@ _FLOOR_GRID_STEPS = {
 
 
 def _draw_floor_texture(canvas, prj, W, D, floor_info):
+    """Zemin tipine göre (parke, seramik karo, beton plak) perspektif uyumlu derz çizgilerini çizer."""
     joint_col = floor_info["joint_bgr"]
     f_type = floor_info.get("type", "parquet")
     steps = _FLOOR_GRID_STEPS.get(f_type)
@@ -296,6 +308,7 @@ def _draw_floor_texture(canvas, prj, W, D, floor_info):
 
 
 def _draw_baseboards(canvas, prj, W, D, bx, bz, baseboard_cfg=None):
+    """Her iki arka duvarın tabanına oda profiline uygun yükseklik ve renkte süpürgelik çizer."""
     fx, fz = -bx, -bz
     cfg = baseboard_cfg or {}
     sb_h = float(cfg.get("height", 0.10))
@@ -322,6 +335,7 @@ def _draw_baseboards(canvas, prj, W, D, bx, bz, baseboard_cfg=None):
 
 
 def _draw_window(canvas, prj, W, D, H, bx, win_cfg):
+    """+Z duvarına gömme derinlikli (denizlik, söve, cam, kayıt ve opsiyonel perde/buzlu cam) pencere çizer."""
     wx1 = W * float(win_cfg.get("x1_ratio", 0.24))
     wx2 = W * float(win_cfg.get("x2_ratio", -0.18))
     wy1 = float(win_cfg.get("y1", 0.62))
@@ -407,6 +421,7 @@ def _draw_window(canvas, prj, W, D, H, bx, win_cfg):
 
 
 def _draw_floor_shadows(canvas, prj, W, D, bx, bz):
+    """Duvar-zemin birleşim hattı boyunca yarı saydam ortam karartması (ambient occlusion) şeritleri çizer."""
     fx, fz = -bx, -bz
     ao_band_z = prj([
         [fx * W / 2, 0, bz * D / 2],
@@ -427,6 +442,7 @@ def _draw_floor_shadows(canvas, prj, W, D, bx, bz):
 
 
 def _draw_daylight(canvas, prj, W, D, win_cfg):
+    """Pencereden zemine vuran yumuşak ve yarı saydam gün ışığı yamuğunu çizer."""
     wx1_s = W * float(win_cfg.get("x1_ratio", 0.24))
     wx2_s = W * float(win_cfg.get("x2_ratio", -0.18))
     reach = min(1.75, D * 0.36)
@@ -442,6 +458,7 @@ def _draw_daylight(canvas, prj, W, D, win_cfg):
 
 
 def _draw_door(canvas, prj, W, D, H, door_cfg):
+    """-X duvarına çerçeve, kanat ve kapı koluyla birlikte oda giriş kapısını çizer."""
     z_far = float(door_cfg.get("z_far", 1.35))
     z_near = float(door_cfg.get("z_near", 0.38))
     h_max = float(door_cfg.get("h_max", 1.78))
@@ -470,6 +487,7 @@ def _draw_door(canvas, prj, W, D, H, door_cfg):
 
 
 def _draw_room_outline(canvas, faces):
+    """İki arka duvarın iç köşe birleşimini vurgular ve tüm oda yüzeylerinin dış kontur çizgilerini çizer."""
     pts_floor, pts_z_wall, pts_x_wall, pts_top_z, pts_top_x, _, _ = faces
     p_corner_bot = pts_floor[0]
     p_corner_top = pts_z_wall[2]

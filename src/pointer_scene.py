@@ -1,14 +1,21 @@
-"""El imleciyle mobilya taşıma ve sahne üzerinde bekleme etkileşimleri."""
+"""
+Sahne İmleç Etkileşim Modülü
+Tutulan mobilyanın akıllı hizalama ile sürüklenmesini, çöp kutusunda bekleme ile
+silinmesini ve eşya/palet üzerinde bekleme (dwell) etkileşimlerini yönetir.
+"""
 
 import math
 from src.physics import compute_smart_alignment
 
 
 class PointerScene:
+    """StudioController için sahne içi sürükleme, hizalama ve bekleme etkileşimi karışım sınıfı."""
+
     def _update_scene_pointer(self, is_pinching, hovered_menu_btn, w, h):
+        """Güncel elde tutma, menü veya serbest gezinme durumuna göre ilgili sahne etkileşimini çalıştırır."""
         if self.held_item is not None:
             self._drag_scene_item(w, h)
-        elif not is_pinching and not self.drawer.is_open and not self.drawer.check_tab_click(self.cursor_pos):
+        elif not is_pinching and not self.drawer.is_open and not self.drawer.check_tab_click(self.cursor_pos) and not self.exit_hovered:
             if self.menu_open and self.active_menu_item and self.active_menu_item in self.scene_items:
                 self._hover_palette(hovered_menu_btn)
             elif self.hovered_toolbar_btn is None:
@@ -17,6 +24,7 @@ class PointerScene:
             self.cursor_state = "GRAB"
 
     def _drag_scene_item(self, w, h):
+        """Tutulan mobilyayı ölçekleme, çöp kutusu bölgesi veya normal sürükleme akışına yönlendirir."""
         if self.is_scaling_mode:
             self.trash_dwell_timer.reset()
             self.current_mode = f"İKİ EL ÖLÇEK & 360° DÖNDÜRME ({self.held_item.name})"
@@ -30,6 +38,7 @@ class PointerScene:
         self.item_dwell_timer.reset()
 
     def _hover_trash(self):
+        """Tutulan mobilya çöp kutusu alanına girdiğinde bekleme sayacını ilerletir ve dolunca siler."""
         self.held_item.pos[0] = float(self.cursor_pos[0])
         self.held_item.pos[1] = float(self.cursor_pos[1])
         self.active_guides = []
@@ -40,7 +49,9 @@ class PointerScene:
             self.release_held_item(allow_trash=True, cursor_pt=self.cursor_pos)
 
     def _move_held_item(self, w, h):
+        """Tutulan mobilyayı alt-piksel imleç ve akıllı hizalamayla taşır; varsa üstündeki yüzey eşyalarını da birlikte kaydırır."""
         self.trash_dwell_timer.reset()
+        # Alt-piksel akıcılık için mümkünse filtrelenmiş kayan noktalı imleç konumunu kullan
         c_fpos = self.cursor.get_float_pos() if hasattr(self, "cursor") else None
         fpos = c_fpos if (c_fpos is not None and self.cursor.get_pos() == self.cursor_pos) else self.cursor_pos
         self._decay_drag_offset(fpos)
@@ -50,6 +61,7 @@ class PointerScene:
             raw_x, raw_y, self.held_item, self.scene_items, w, h, room=self.room
         )
         self.held_item.pos[0], self.held_item.pos[1] = sx, sy
+        # Yüzey sağlayıcı taşınıyorsa üzerindeki eşyaları bağıl konumlarını koruyarak beraber taşı
         for child, rel_dx, rel_dy in getattr(self, "_carried_surface_items", ()):
             if child in self.scene_items:
                 child.pos[0] = float(sx) + rel_dx
@@ -85,6 +97,7 @@ class PointerScene:
             self.offset_y = target_y + dy_off * scale
 
     def _hover_palette(self, hovered_menu_btn):
+        """Ayar menüsü açıkken renk/aksiyon düğmesi üzerinde bekleme ile seçim yapılmasını yönetir."""
         self.current_mode = f"AYAR MENÜSÜ ({self.active_menu_item.name})"
         if hovered_menu_btn is not None:
             self.cursor_state = "DWELL"
@@ -97,6 +110,7 @@ class PointerScene:
             self.cursor_state = "HOVER"
 
     def _hover_scene_item(self):
+        """Sahnedeki bir mobilya üzerinde sabit beklenince ayar palet menüsünü açar."""
         self.hovered_scene_item = self._find_hit_item(self.cursor_pos)
         if self.hovered_scene_item:
             if not self.is_scaling_mode:

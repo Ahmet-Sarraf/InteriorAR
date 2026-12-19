@@ -1,3 +1,10 @@
+"""El etkileşimi, jest tanıma, çekmece, fizik hizalama ve stüdyo kontrolcü testleri.
+
+Hava faresi yumuşatma, bekleme (dwell) zamanlayıcısı, çimdik histerezisi, alt mobilya
+çekmecesi, sağ/sol el kontrol kuralları, masaüstü/duvar fiziği, kilit/geri alma ve
+oda seçici entegrasyon senaryolarını doğrular.
+"""
+
 import os
 import tempfile
 import time
@@ -27,6 +34,11 @@ MODELS_DIR = os.path.join(ASSETS_DIR, "models")
 
 
 def _make_hand(cx, cy, tip_dist=12.0):
+    """Testler için 21 noktalı sentetik el iskeleti oluşturur.
+
+    Avuç merkezi (cx, cy) çevresinde konumlanır; başparmak (4) ile işaret parmağı (8)
+    uçları arasına tip_dist piksel yatay aralık verilerek çimdik veya açık el simüle edilir.
+    """
     lm = [(cx, cy + 50, 0.0)] * 21
     lm[0] = (cx, cy + 60, 0.0)
     lm[5] = (cx - 18, cy, 0.0)
@@ -38,7 +50,10 @@ def _make_hand(cx, cy, tip_dist=12.0):
 
 
 class TestInteraction(unittest.TestCase):
+    """El takibi, kullanıcı arayüzü, fizik motoru ve StudioController etkileşim testleri."""
+
     def test_one_euro_cursor_smoothing(self):
+        """AirCursor One-Euro filtresinin ilk noktayı koruyup sonraki sıçramayı yumuşattığını doğrular."""
         cursor = AirCursor()
         p1 = cursor.update((500, 400))
         self.assertEqual(p1, (500, 400))
@@ -48,6 +63,7 @@ class TestInteraction(unittest.TestCase):
         self.assertLessEqual(p2[0], 540)
 
     def test_dwell_timer_triggers_and_resets_on_drift(self):
+        """DwellTimer'ın hedef süre dolunca tetiklendiğini, imleç fazla kayınca ise sıfırlandığını doğrular."""
         timer = DwellTimer(target_time=0.05, max_drift_px=20)
         prog, trig = timer.update((100, 100), "BTN")
         self.assertFalse(trig)
@@ -61,6 +77,7 @@ class TestInteraction(unittest.TestCase):
         self.assertEqual(prog, 0.0)
 
     def test_hand_tracker_pinch_hysteresis(self):
+        """Çimdik eşiğinde histerezis sayesinde bırakma eşiğinin tutma eşiğinden daha toleranslı olduğunu doğrular."""
         lm = [(0, 0, 0.0)] * 21
         lm[4] = (100, 100, 0.0)
         lm[8] = (145, 100, 0.0)
@@ -71,6 +88,7 @@ class TestInteraction(unittest.TestCase):
         self.assertTrue(is_pinch_on)
 
     def test_drawer_pagination_and_trash_hit(self):
+        """Çekmece ileri/geri sayfalama kaydırmasını ve çöp kutusu isabet alanını doğrular."""
         drawer = FurnitureDrawer(assets_dir=ASSETS_DIR, screen_w=1280, screen_h=720)
         drawer.open()
         drawer.page_next()
@@ -84,6 +102,7 @@ class TestInteraction(unittest.TestCase):
         self.assertFalse(trash.contains_point((640, 440)))
 
     def test_drawer_side_zones_scroll_and_keep_cards_clear(self):
+        """Çekmecenin sağ/sol kenar bölgelerinin kart seçmeden kaydırma yaptığını ve orta alanda seçimin açıldığını doğrular."""
         drawer = FurnitureDrawer(assets_dir=ASSETS_DIR, screen_w=1280, screen_h=720)
         drawer.open()
         drawer.current_height = float(drawer.max_height)
@@ -118,10 +137,12 @@ class TestInteraction(unittest.TestCase):
         self.assertGreater(int(frame[706:715, 200:1000].sum()), 0)
 
     def test_drawer_open_stays_stable_and_requires_deliberate_close(self):
+        """Açık elle yukarı çekmece açma jestinin küçük el esnemelerinde kapanmadığını, belirgin aşağı hareketle kapandığını doğrular."""
         drawer = FurnitureDrawer(assets_dir=ASSETS_DIR, screen_w=1280, screen_h=720)
         open_fingers = {"thumb": True, "index": True, "middle": True, "ring": True, "pinky": True}
 
         def make_flat_hand(wx, wy):
+            """Avuç açık, parmakları yukarı bakan düz el konumunu üretir."""
             lm = [(wx, wy, 0.0)] * 21
             lm[0] = (wx, wy, 0.0)
             lm[9] = (wx, wy - 60.0, 0.0)
@@ -159,6 +180,7 @@ class TestInteraction(unittest.TestCase):
         self.assertFalse(drawer.is_open)
 
     def test_hand_only_toolbar_and_palette_buttons(self):
+        """Palet menüsünde renk sıfırlama düğmesinin ve üst araç çubuğunda klavye kısayolsuz düğme listesinin çizildiğini doğrular."""
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         btns = UIOverlay.draw_palette_menu(frame, (640, 400))
         self.assertTrue(any(b.get("action") == "reset_color" for b in btns))
@@ -174,6 +196,7 @@ class TestInteraction(unittest.TestCase):
             self.assertNotIn("(", b["label"])
 
     def test_tabletop_elevation_stacking_on_tv_unit(self):
+        """TV modelinin TV ünitesi üzerine bırakıldığında fizik motoru tarafından otomatik yükseltildiğini doğrular."""
         tv_unit = FurnitureItem("TV Ünitesi", os.path.join(MODELS_DIR, "cabinetTelevision.obj"), initial_pos=(640, 440), initial_scale=145.0)
         tv = FurnitureItem("Modern TV", os.path.join(MODELS_DIR, "televisionModern.obj"), initial_pos=(640, 440), initial_scale=108.0)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -184,6 +207,7 @@ class TestInteraction(unittest.TestCase):
         self.assertEqual(tv_unit.elevation_px, 0.0)
 
     def test_wall_item_smart_alignment_mounts_on_wall(self):
+        """Duvar saati ve TV'nin arka duvara monte edildiğini, laptop gibi masaüstü eşyaların ise duvara yapışmadığını doğrular."""
         room = VirtualRoom()
         clock = FurnitureItem("Duvar Saati", os.path.join(MODELS_DIR, "wallClock.obj"), initial_pos=(480, 270), initial_scale=72.0)
         wx, wy, guides = compute_smart_alignment(480, 270, clock, [clock], 1280, 720, room=room)
@@ -206,6 +230,7 @@ class TestInteraction(unittest.TestCase):
         self.assertFalse(laptop.is_wall_item)
 
     def test_anchor_transform_handles_slow_drag_and_diagonal_lift(self):
+        """Sol el çapa dönüşümünün yavaş/çapraz yukarı sürüklemede SCALE, yatay sürüklemede ROTATE eksenine kilitlendiğini doğrular."""
         axis = None
         new_scale, new_rot = 135.0, 215.0
         for step in range(1, 31):
@@ -228,16 +253,19 @@ class TestInteraction(unittest.TestCase):
         self.assertEqual(r_rot, 125.0)
 
     def test_left_hand_pinch_drag_release_and_clutching(self):
+        """Sol el çimdikle ölçek büyütme, bırakınca değeri koruma ve kavrama-bırakma (clutching) ile tekrar büyütmeyi doğrular."""
         ctrl = StudioController(BASE_DIR)
         item = ctrl.scene_items[0]
         orig_scale = item.scale
 
+        # 1. Çimdikle yukarı sürükleme eşyayı ölçekleme modunda büyütmeli
         for y in np.linspace(420, 300, 14):
             ctrl.process_left_hand(_make_hand(300, float(y), tip_dist=12.0), HandTracker)
         self.assertTrue(ctrl.is_scaling_mode)
         scaled_first = item.scale
         self.assertGreater(scaled_first, orig_scale + 70.0)
 
+        # 2. Çimdik gevşerken ve parmaklar açılırken ulaşılan ölçek geri zıplamamalı
         ctrl.process_left_hand(_make_hand(300, 320.0, tip_dist=21.0), HandTracker)
         self.assertAlmostEqual(item.scale, scaled_first, places=3)
 
@@ -248,6 +276,7 @@ class TestInteraction(unittest.TestCase):
         self.assertFalse(ctrl.is_scaling_mode)
         self.assertAlmostEqual(item.scale, scaled_first, places=3)
 
+        # 3. Açık elle aşağı inip yeniden çimdikle yukarı sürükleyince (clutching) ölçek artmaya devam etmeli
         time.sleep(0.30)
         for y in (370.0, 410.0, 430.0):
             ctrl.process_left_hand(_make_hand(300, y, tip_dist=60.0), HandTracker)
@@ -258,6 +287,7 @@ class TestInteraction(unittest.TestCase):
         self.assertGreater(item.scale, scaled_first + 40.0)
 
     def test_lowering_hand_and_rest_zone_ignore_accidental_pinch(self):
+        """Sol el aşağı inerken, alt dinlenme bölgesindeyken veya çok kısa çimdikte ölçekleme modunun açılmadığını doğrular."""
         ctrl = StudioController(BASE_DIR)
         item = ctrl.scene_items[0]
         orig_scale = item.scale
@@ -279,6 +309,7 @@ class TestInteraction(unittest.TestCase):
         self.assertEqual(item.scale, orig_scale)
 
     def test_right_hand_pinch_grab_and_release(self):
+        """Sağ elin adaptif çimdik mesafesiyle eşyayı tutup ikinci çimdikte bıraktığını, uzak elin yanlış tutmadığını doğrular."""
         ctrl = StudioController(BASE_DIR)
         base_bg = ctrl.room.get_studio_canvas(1280, 720)
         display = base_bg.copy()
@@ -317,6 +348,7 @@ class TestInteraction(unittest.TestCase):
         self.assertIsNone(ctrl.held_item)
 
     def test_casual_hand_sweep_and_flat_profile_hand_do_not_accidental_grab(self):
+        """El hızlıca gezdirilirken veya düz el yandan (profil) göründüğünde yanlışlıkla eşya tutulmadığını doğrular."""
         ctrl = StudioController(BASE_DIR)
         base_bg = ctrl.room.get_studio_canvas(1280, 720)
         display = base_bg.copy()
@@ -344,6 +376,7 @@ class TestInteraction(unittest.TestCase):
         self.assertFalse(is_p)
 
     def test_pinch_dip_stabilization_and_mid_drag_dropout_resilience(self):
+        """Çimdik sırasında parmak bükülmesinde imlecin sabit kalmasını, tek kare el kaybına dayanıklılığı ve bırakmayı doğrular."""
         ctrl = StudioController(BASE_DIR)
         base_bg = ctrl.room.get_studio_canvas(1280, 720)
         display = base_bg.copy()
@@ -386,6 +419,7 @@ class TestInteraction(unittest.TestCase):
         self.assertIsNone(ctrl.held_item)
 
     def test_right_hand_grabs_chair_in_front_of_table_instead_of_table(self):
+        """Masanın önünde duran sandalyenin 3B derinlik seçimi sayesinde masa yerine öncelikli tutulduğunu doğrular."""
         ctrl = StudioController(BASE_DIR)
         table = FurnitureItem("Masa", os.path.join(MODELS_DIR, "table.obj"), initial_pos=(640, 450), initial_scale=138.0)
         chair = FurnitureItem("Sandalye", os.path.join(MODELS_DIR, "chair.obj"), initial_pos=(655, 432), initial_scale=122.0)
@@ -410,7 +444,9 @@ class TestInteraction(unittest.TestCase):
         self.assertIs(ctrl.held_item, chair)
 
     def test_live_camera_ergonomic_left_corner_reach(self):
+        """Canlı kamera modunda sağ elin ergonomik yeniden eşleme ile ekranın en sol kenarına (x=0) erişebildiğini doğrular."""
         class LiveTrackerStub:
+            """Gerçek HandTracker örneğini taklit eden hafif sahte izleyici."""
             get_fingers_up = staticmethod(HandTracker.get_fingers_up)
             get_pinch = staticmethod(HandTracker.get_pinch)
             get_stable_palm_anchor = staticmethod(HandTracker.get_stable_palm_anchor)
@@ -428,6 +464,7 @@ class TestInteraction(unittest.TestCase):
         self.assertEqual(ctrl.cursor_pos[0], 0)
 
     def test_place_books_on_table_at_visual_cursor_and_carry_with_table(self):
+        """Kitabın masa üst tablasına görsel imleçten yerleştirilip masa taşınırken onunla birlikte hareket ettiğini doğrular."""
         ctrl = StudioController(BASE_DIR)
         base_bg = ctrl.room.get_studio_canvas(1280, 720)
         table = FurnitureItem("Yemek Masası", os.path.join(MODELS_DIR, "table.obj"), initial_pos=(640, 460), initial_scale=138.0)
@@ -474,6 +511,7 @@ class TestInteraction(unittest.TestCase):
         self.assertAlmostEqual(float(books.pos[1] - table.pos[1]), rel_book_y, places=3)
 
     def test_left_hand_targets_computer_on_table_instead_of_table_or_distant_item(self):
+        """Sol elin masa üzerindeki bilgisayarı hedeflerken alttaki masaya veya uzaktaki menü eşyasına kaymadığını doğrular."""
         ctrl = StudioController(BASE_DIR)
         base_bg = ctrl.room.get_studio_canvas(1280, 720)
         far_chair = ctrl.scene_items[0]
@@ -513,6 +551,7 @@ class TestInteraction(unittest.TestCase):
         self.assertIs(ctrl.left_locked_item, laptop)
 
     def test_fast_hand_lift_over_item_does_not_accidental_grab(self):
+        """Eşya üzerinden hızla yukarı kaldırılan elde anlık çimdik görünse bile tutma yapılmadığını doğrular."""
         ctrl = StudioController(BASE_DIR)
         base_bg = ctrl.room.get_studio_canvas(1280, 720)
         display = base_bg.copy()
@@ -529,6 +568,7 @@ class TestInteraction(unittest.TestCase):
         self.assertIsNone(ctrl.held_item)
 
     def test_physics_updates_architectural_obstruction_flag(self):
+        """Fizik güncellemesinin kapı önüne konulan gardırop üzerinde mimari engel uyarısını işaretlediğini doğrular."""
         room = VirtualRoom()
         door = room.get_door_uv_zone()
         dx_p, dy_p = room.room_uv_to_screen(
@@ -542,12 +582,14 @@ class TestInteraction(unittest.TestCase):
         self.assertEqual(wardrobe.obstruction_warning, "KAPI ÖNÜ ENGELLİ!")
 
     def test_palette_menu_avoids_top_toolbar_for_high_items(self):
+        """Yüksekteki eşyalar için açılan palet menüsünün üst araç çubuğunun üzerine taşmadığını doğrular."""
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         btns = UIOverlay.draw_palette_menu(frame, (500, 190))
         for b in btns:
             self.assertGreaterEqual(b["bbox"][1], 134)
 
     def test_controller_lock_guard_blocks_palette_and_delete(self):
+        """Kilitli eşyanın palet döndürme/silme ve üst araç çubuğu silme komutlarına karşı korunduğunu doğrular."""
         ctrl = StudioController(BASE_DIR)
         item = ctrl.scene_items[0]
         orig_rot = item.rotation_y
@@ -566,6 +608,7 @@ class TestInteraction(unittest.TestCase):
         self.assertIn(item, ctrl.scene_items)
 
     def test_fresh_spawn_trashed_restores_on_undo(self):
+        """Katalogdan yeni eklenip çöp kutusuna bırakılan eşyanın Geri Al (Undo) ile geri geldiğini doğrular."""
         ctrl = StudioController(BASE_DIR)
         base_bg = ctrl.room.get_studio_canvas(1280, 720)
         card = ctrl.drawer.catalog.all_items[0]
@@ -579,6 +622,7 @@ class TestInteraction(unittest.TestCase):
         self.assertEqual(len(ctrl.scene_items), 2)
 
     def test_save_load_and_undo_restores_pre_load_scene(self):
+        """Kaydet, temizle, yükle akışından sonra Geri Al'ın yükleme öncesi boş sahneyi geri getirdiğini doğrular."""
         ctrl = StudioController(BASE_DIR)
         base_bg = ctrl.room.get_studio_canvas(1280, 720)
         with tempfile.TemporaryDirectory() as tmp:
@@ -595,6 +639,7 @@ class TestInteraction(unittest.TestCase):
             self.assertEqual(len(ctrl.scene_items), 0)
 
     def test_render_pipeline_with_overlays_and_guides(self):
+        """Hizalama kılavuzları, cetvel, sol el ölçekleme göstergesi ve engel uyarısı varken tam çizim hattının hatasız çalıştığını doğrular."""
         ctrl = StudioController(BASE_DIR)
         door = ctrl.room.get_door_uv_zone()
         dx_p, dy_p = ctrl.room.room_uv_to_screen(
@@ -620,6 +665,7 @@ class TestInteraction(unittest.TestCase):
         self.assertEqual(display.shape, (720, 1280, 3))
 
     def test_room_selector_pinch_and_dwell_selection(self):
+        """Oda seçicinin çimdik ve bekleme (dwell) ile oda seçtiğini, seçilen odanın kendi başlangıç eşyasıyla açıldığını doğrular."""
         selector = RoomSelector(base_dir=BASE_DIR, w=1280, h=720, startup_guard=False)
         self.assertEqual(len(selector.cards), 6)
 

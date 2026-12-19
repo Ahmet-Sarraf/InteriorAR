@@ -6,6 +6,8 @@ from src.text_renderer import put_text, get_text_size
 
 
 class ToolbarOverlay:
+    """Üst sahne araç çubuğunun yerleşimini, sığdırmasını ve buton çizimini yöneten mixin sınıfı."""
+
     @classmethod
     def draw_top_toolbar(
         cls,
@@ -36,6 +38,7 @@ class ToolbarOverlay:
 
     @staticmethod
     def _toolbar_specs(can_undo, can_redo):
+        """Araç çubuğundaki düğme tanımlarını (kimlik, etiket, vurgu rengi) döner."""
         return [
             {"id": "delete_item", "label": "SİL",      "active": False, "accent": (70, 70, 255)},
             {"id": "clear_room",  "label": "BOŞ ODA",  "active": False, "accent": (140, 150, 255)},
@@ -48,6 +51,7 @@ class ToolbarOverlay:
 
     @staticmethod
     def _fit_toolbar(items_spec, avail_w):
+        """Düğmeler mevcut genişliğe sığmazsa yazı ölçeğini, iç boşluğu ve aralığı kademeli küçültür."""
         font_scale, pad_x, gap = 0.36, 10, 8
         widths = [get_text_size(spec["label"], font_scale, 1)[0][0] for spec in items_spec]
         total_w = sum(w_ + pad_x * 2 for w_ in widths) + gap * (len(items_spec) - 1)
@@ -63,6 +67,7 @@ class ToolbarOverlay:
 
     @staticmethod
     def _draw_toolbar_backgrounds(frame, items_spec, widths, cursor_pos, start_x, max_right, y1, row_h, pad_x, gap):
+        """Araç çubuğu düğmelerinin konumlarını hesaplar (gerekirse alt satıra sarar), arka planları boyar ve hover durumunu belirler."""
         curr_x = start_x
         curr_y = y1
         buttons = []
@@ -107,6 +112,7 @@ class ToolbarOverlay:
 
     @staticmethod
     def _draw_toolbar_labels(frame, buttons, pad_x, font_scale):
+        """Tüm araç çubuğu düğmelerinin dış çerçevelerini ve metin etiketlerini çizer."""
         for b in buttons:
             x1, y1, x2, y2 = b["bbox"]
             border_col = b["accent"] if (b["active"] or b["hovered"]) else (70, 76, 90)

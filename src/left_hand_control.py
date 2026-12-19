@@ -1,4 +1,8 @@
-"""Sol elle mobilya boyutlandırma ve döndürme."""
+"""
+Sol El Ölçekleme ve Döndürme Kontrol Modülü
+Sol el çimdik sürüklemesiyle seçili veya yakındaki mobilyanın boyutunu (yukarı/aşağı)
+ve 360° yatay dönüş açısını (sağ/sol) tek eksene kilitlenerek hassas biçimde ayarlar.
+"""
 
 import math
 import time
@@ -6,7 +10,10 @@ from src.cursor import _OneEuroAxis
 from src.physics import compute_left_hand_anchor_transform
 
 class LeftHandControl:
+    """StudioController için sol el hedef seçimi, ölçekleme ve döndürme karışım sınıfı."""
+
     def process_left_hand(self, left_hand, tracker, frame_h=720, frame_w=1280):
+        """Sol elin konum ve çimdik durumunu işler; hedef mobilyayı kilitler ve dönüşümü günceller."""
         now_t = time.time()
         if self.drawer.is_open or tracker is None:
             if self.is_scaling_mode:
@@ -32,6 +39,7 @@ class LeftHandControl:
         hovered_left_item = self._find_left_hand_target(self.left_ctrl_pt)
         if not left_pinch:
             self._left_pinch_candidate = hovered_left_item
+        # Hedef önceliği: sağ elde tutulan -> çimdik öncesi aday -> sol el altındaki -> son aktif eşya
         effective_target = (
             self.held_item
             or (self._left_pinch_candidate if left_pinch and self._left_pinch_candidate in self.scene_items else None)
@@ -46,11 +54,13 @@ class LeftHandControl:
         self.was_left_pinching_prev = left_pinch
 
     def finish_left_hand_scaling(self):
+        """Sol el dönüşüm oturumunu kapatır, yakın oda yönlerine mıknatıslı açı hizalaması yapar ve soğuma süresi başlatır."""
         if not self.is_scaling_mode:
             return
         now_f = time.time()
         if self.left_locked_item is not None and self.left_locked_item in self.scene_items:
             if self.left_active_axis == "ROTATE":
+                # İzometrik odanın 4 ana duvar yönüne (35°, 125°, 215°, 305°) ±5.5° içindeyse mıknatıslı hizala
                 for cardinal in (35.0, 125.0, 215.0, 305.0):
                     diff = ((self.left_locked_item.rotation_y - cardinal + 180.0) % 360.0) - 180.0
                     if abs(diff) <= 5.5:
@@ -72,6 +82,7 @@ class LeftHandControl:
         self.left_pinch_streak = 0
         self.left_rearm_until = now_f + 0.28
         self.scaling_cooldown_until = now_f + 0.14
+        # İki el eşzamanlı kullanımından çıkarken sağ elin tutma ofsetini yeni boyuta göre yeniden hizala
         if self.held_item is not None and self.cursor.get_pos() is not None:
             cpos = self.cursor.get_pos()
             eff_y = self.held_item.get_visual_anchor_y()
@@ -128,6 +139,10 @@ class LeftHandControl:
         return best_near
 
     def _sample_left_hand(self, left_hand, tracker, frame_w=1280, frame_h=720):
+        """
+        Sol el için görsel hedef imlecini (`left_ctrl_pt`, 1€ filtreli) ve dönüşüm sürme
+        noktasını (`left_drive_pt`, kararlı avuç merkezi EMA) hesaplar.
+        """
         left_pinch, lx_raw, ly_raw, pinch_dist = tracker.get_pinch(
             left_hand,
             threshold_px=40,
@@ -180,6 +195,7 @@ class LeftHandControl:
             self._left_vis_fy.filter(raw_ly, now_f),
         )
 
+        # Sürükleme deltası için parmak ucu yerine çimdikte sabit kalan avuç içi merkezini EMA ile takip et
         if self.left_drive_pt is None:
             self.left_drive_pt = (float(palm_raw[0]), float(palm_raw[1]))
             palm_vy = 0.0
@@ -198,6 +214,8 @@ class LeftHandControl:
         return left_pinch, pinch_dist, palm_vy, palm_speed
 
     def _arm_left_hand(self, left_pinch, palm_vy, palm_speed, frame_h, now_t, hovered_left_item):
+        """İstemsiz tetiklemeleri eleyerek ardışık 3 kararlı çimdik karesinde sol el dönüşüm modunu başlatır."""
+        # Alt dinlenme bölgesinde, el aşağı indirilirken veya hızlı sallanırken çimdik başlatma
         in_rest_zone = self.left_drive_pt[1] > (float(frame_h) * 0.78)
         dropping_down = palm_vy > 5.0
         moving_too_fast = palm_speed > 16.0
@@ -234,6 +252,7 @@ class LeftHandControl:
                     )
 
     def _update_left_hand_transform(self, left_hand, tracker, left_pinch, pinch_dist, now_t):
+        """Kilitli mobilyanın boyut ve dönüş açısını başlangıç çapasına göre günceller veya bırakışta sabitler."""
         is_loosening = tracker.is_pinch_loosening(left_hand, pinch_dist) if hasattr(tracker, "is_pinch_loosening") else False
         if self.left_locked_item is None or self.left_locked_item not in self.scene_items:
             self.finish_left_hand_scaling()
@@ -262,6 +281,7 @@ class LeftHandControl:
                 self.target_scale_item = self.left_locked_item
 
     def _handle_missing_left_hand(self, now_t):
+        """Sol el kameradan çıktığında kısa tolerans süresi tanır, sürerse dönüşümü kapatıp durumu temizler."""
         self.left_pinch_streak = 0
         self._prev_left_drive_pt = None
         self._prev_left_drive_y = None

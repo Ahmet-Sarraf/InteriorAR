@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 
+# Her karede yeniden nesne oluşturmamak için paylaşılan tekil CLAHE motoru
 _CLAHE_ENGINE = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
 
 
@@ -23,6 +24,7 @@ def enhance_low_light_clahe(frame_bgr, force=False, disable=False, low_light_thr
         return frame_bgr, False, 0.0
 
     if not force:
+        # Hızlı parlaklık ölçümü için tam çözünürlük yerine 160x90 önizleme üzerinde ortalama L hesapla
         small = cv2.resize(frame_bgr, (160, 90), interpolation=cv2.INTER_AREA)
         mean_luma = float(np.mean(cv2.cvtColor(small, cv2.COLOR_BGR2LAB)[:, :, 0]))
         if mean_luma >= float(low_light_thresh):
@@ -30,6 +32,7 @@ def enhance_low_light_clahe(frame_bgr, force=False, disable=False, low_light_thr
     else:
         mean_luma = None
 
+    # Yalnızca parlaklık (L) kanalını eşitleyerek renk tonlarını (a, b) bozmadan kontrastı artır
     lab = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2LAB)
     l_chan, a_chan, b_chan = cv2.split(lab)
     if mean_luma is None:

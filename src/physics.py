@@ -30,6 +30,7 @@ def compute_left_hand_anchor_transform(
     adx, ady = abs(dx), abs(dy)
     dist = math.hypot(dx, dy)
 
+    # İlk anlamlı harekette ekseni belirle; ölü bölgenin hemen dışında yanlış ilk seçim varsa düzeltmeye izin ver
     if active_axis is None:
         if dist < float(deadzone_px):
             return float(start_scale), float(start_rot) % 360.0, None
@@ -40,6 +41,7 @@ def compute_left_hand_anchor_transform(
         elif active_axis == "SCALE" and adx > float(deadzone_px) and adx > ady * 2.0:
             active_axis = "ROTATE"
 
+    # Ölü bölge payı çıkarılarak başlangıç anında ani sıçrama olmadan akıcı ölçek/döndürme hesaplanır
     if active_axis == "SCALE":
         eff_dy = math.copysign(max(0.0, ady - float(deadzone_px) * 0.8), dy)
         new_scale = max(45.0, min(350.0, float(start_scale) + eff_dy * float(scale_per_px)))
@@ -47,6 +49,7 @@ def compute_left_hand_anchor_transform(
 
     eff_dx = math.copysign(max(0.0, adx - float(deadzone_px) * 0.8), dx)
     raw_rot = (float(start_rot) + eff_dx * float(rot_per_px)) % 360.0
+    # 4 ana duvar açısına 2.2° yaklaşıldığında hassas dik açıya mıknatısla
     for cardinal in ROOM_WALL_ANGLES:
         diff = ((raw_rot - cardinal + 180.0) % 360.0) - 180.0
         if abs(diff) <= 2.2:
@@ -70,6 +73,7 @@ def find_supporting_surface(item, surface_providers, pitch_deg=16.0, pad_x=18.0,
         if (sx1 - pad_x <= ix_floor <= sx2 + pad_x) and (sy1 - pad_y <= iy_floor <= sy2 + pad_y):
             elev = surf.get_surface_height_px(pitch_deg=pitch_deg)
             dist = math.hypot(ix_floor - 0.5 * (sx1 + sx2), iy_floor - 0.5 * (sy1 + sy2))
+            # Örtüşen yüzeyler arasında önce daha yüksek olanı, eşit yükseklikteyse merkeze en yakın olanı seç
             if elev > best_elev + 1.0 or (abs(elev - best_elev) <= 1.0 and dist < best_dist):
                 best_elev = elev
                 best_dist = dist
@@ -88,6 +92,7 @@ def update_scene_physics(scene_items, room=None):
             _, best_elev = find_supporting_surface(it, surface_providers, pitch_deg=16.0)
             it.elevation_px = best_elev
 
+    # Yalnızca zemin mobilya katmanındaki (render_layer == 1) eşya çiftleri arasında fiziksel çarpışma kontrol et
     for i, a in enumerate(scene_items):
         if a.render_layer != 1:
             continue

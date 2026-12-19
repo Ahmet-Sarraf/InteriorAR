@@ -1,3 +1,9 @@
+"""Mobilya sınıflandırması, çarpışma, serileştirme ve 3B sahne çizim/seçim testleri.
+
+Mobilya katmanlarının (zemin, yüzey sağlayıcı, masaüstü, duvar) doğru ayrışmasını,
+çarpışma/doğal eşleşme kurallarını, Z-sıralı toplu çizimi ve 3B piksel seçimini doğrular.
+"""
+
 import os
 import unittest
 import numpy as np
@@ -10,13 +16,18 @@ MODELS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "asse
 
 
 class TestFurniture(unittest.TestCase):
+    """FurnitureItem kuralları, 3B render ve 3B seçim davranışlarını test eder."""
+
     def test_tv_unit_is_surface_provider_not_tabletop(self):
+        """TV ünitesi ve mutfak alt dolabının yüzey sağlayıcı, TV'lerin masaüstü öğe olduğunu doğrular."""
+        # TV üniteleri üzerine eşya konulabilen 1. katman mobilyalar olmalıdır
         for fname in ("cabinetTelevision.obj", "cabinetTelevisionDoors.obj"):
             unit = FurnitureItem("TV Ünitesi", os.path.join(MODELS_DIR, fname))
             self.assertTrue(unit.is_surface_provider, fname)
             self.assertFalse(unit.is_tabletop_item, fname)
             self.assertEqual(unit.render_layer, 1)
 
+        # TV modelleri masaüstü öğe olarak 2. katmanda çizilmelidir
         for fname in ("televisionModern.obj", "televisionAntenna.obj", "televisionVintage.obj"):
             tv = FurnitureItem("TV", os.path.join(MODELS_DIR, fname))
             self.assertTrue(tv.is_tabletop_item, fname)
@@ -30,6 +41,7 @@ class TestFurniture(unittest.TestCase):
         self.assertTrue(kitchen_cab.is_surface_provider)
 
     def test_wall_and_floor_classifications(self):
+        """Duvar aksesuarlarının 2. katmanda, halıların ise zemin (0. katman) olarak sınıflandığını doğrular."""
         for fname in ("wallClock.obj", "wallPainting.obj", "lampWall.obj", "bathroomMirror.obj", "kitchenCabinetUpper.obj"):
             item = FurnitureItem(fname, os.path.join(MODELS_DIR, fname))
             self.assertTrue(item.is_wall_item, fname)
@@ -40,6 +52,7 @@ class TestFurniture(unittest.TestCase):
         self.assertEqual(rug.render_layer, 0)
 
     def test_collision_detection_and_natural_pairings(self):
+        """Benzer büyük eşyaların çakışma ürettiğini, masa-sandalye gibi doğal ikililerin izinli olduğunu doğrular."""
         sofa_a = FurnitureItem("Kanepe", os.path.join(MODELS_DIR, "loungeDesignSofa.obj"), initial_pos=(600, 450), initial_scale=150.0)
         sofa_b = FurnitureItem("Kanepe 2", os.path.join(MODELS_DIR, "loungeDesignSofa.obj"), initial_pos=(605, 452), initial_scale=150.0)
         self.assertTrue(sofa_a.overlaps_with(sofa_b))
@@ -49,6 +62,7 @@ class TestFurniture(unittest.TestCase):
         self.assertFalse(desk.overlaps_with(chair))
 
     def test_serialization_and_clone_preserve_wall_state(self):
+        """JSON sözlüğüne dönüştürme (to_dict/from_dict) ve kopyalamanın duvar, yükseklik, kilit ve renk bilgilerini koruduğunu doğrular."""
         clock = FurnitureItem("Duvar Saati", os.path.join(MODELS_DIR, "wallClock.obj"), initial_pos=(512, 420), initial_scale=72.0)
         clock.elevation_px = 128.5
         clock.is_locked = True
@@ -67,6 +81,7 @@ class TestFurniture(unittest.TestCase):
         self.assertEqual(cloned.custom_color, (45, 45, 215))
 
     def test_render_3d(self):
+        """Tek bir 3B mobilyanın kare üzerine çizilip geçerli bir sınırlayıcı kutu ürettiğini doğrular."""
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         clock = FurnitureItem("Duvar Saati", os.path.join(MODELS_DIR, "wallClock.obj"), initial_pos=(640, 420), initial_scale=80.0)
         clock.elevation_px = 90.0
@@ -77,6 +92,7 @@ class TestFurniture(unittest.TestCase):
         self.assertGreater(y2, y1)
 
     def test_batch_scene_render_z_occlusion(self):
+        """Zemin, masa, sandalye, masaüstü laptop ve tavan fanının toplu Z-sıralı çizimde geçerli sınır kutusu ürettiğini doğrular."""
         room = VirtualRoom()
         canvas = room.get_studio_canvas(1280, 720).copy()
         rug = FurnitureItem("Halı", os.path.join(MODELS_DIR, "rugRectangle.obj"), initial_pos=(640, 485), initial_scale=200.0)
@@ -94,6 +110,7 @@ class TestFurniture(unittest.TestCase):
             self.assertGreater(y2, y1)
 
     def test_no_shadows_drawn_outside_mesh_bounds(self):
+        """Mobilya ve duvar öğelerinin kendi 3B mesh sınırlarının altına taşan sahte gölge çizmediğini doğrular."""
         bright = np.full((720, 1280, 3), 240, dtype=np.uint8)
         chair = FurnitureItem("Berjer", os.path.join(MODELS_DIR, "chairModernCushion.obj"), initial_pos=(640, 440), initial_scale=135.0)
         chair.render(bright, draw_badges=False)
@@ -107,6 +124,7 @@ class TestFurniture(unittest.TestCase):
         self.assertTrue(np.all(bright[cy2 + 2:cy2 + 16, cx1:cx2] == 240))
 
     def test_3d_pick_selects_chair_in_front_and_behind_table_accurately(self):
+        """3B derinlik tabanlı piksel seçiminin masa önündeki/arkasındaki sandalyeleri, laptopu ve alttaki halıyı doğru ayırdığını doğrular."""
         room = VirtualRoom()
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         rug = FurnitureItem("Halı", os.path.join(MODELS_DIR, "rugRectangle.obj"), initial_pos=(640, 465), initial_scale=210.0)
