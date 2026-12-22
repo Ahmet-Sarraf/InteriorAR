@@ -94,10 +94,10 @@ class HandTracker:
         """
         h, w = frame_shape[:2]
         now_s = time.monotonic()
-        # 0.40 sn'den eski avuç izlerini temizle ki yeniden giren el yanlış tarafla eşleşmesin
-        if self._prev_right_palm is not None and (now_s - self._prev_right_ts) > 0.40:
+        # 0.55 sn'den eski avuç izlerini temizle ki yeniden giren el yanlış tarafla eşleşmesin
+        if self._prev_right_palm is not None and (now_s - self._prev_right_ts) > 0.55:
             self._prev_right_palm = None
-        if self._prev_left_palm is not None and (now_s - self._prev_left_ts) > 0.40:
+        if self._prev_left_palm is not None and (now_s - self._prev_left_ts) > 0.55:
             self._prev_left_palm = None
 
         if not self.results or not self.results.hand_landmarks:
@@ -204,19 +204,19 @@ class HandTracker:
             if self._prev_left_palm is not None else 9999.0
         )
 
-        # Mevcut elin kimliğini anlık etiket dalgalanmalarından korumak için ardışık yüksek güven iste
-        if d_right < 210.0 and d_right < d_left:
-            if mp_label == "LEFT" and mp_score >= 0.94:
+        # Mevcut elin kimliğini hızlı sola geçişlerde ve anlık etiket dalgalanmalarında koru
+        if d_right < 340.0 and d_right < d_left:
+            if mp_label == "LEFT" and mp_score >= 0.95:
                 self._single_flip_streak += 1
             else:
                 self._single_flip_streak = 0
-            assigned = "LEFT" if self._single_flip_streak >= 4 else "RIGHT"
-        elif d_left < 175.0 and d_left < d_right:
-            if mp_label == "RIGHT" and mp_score >= 0.85:
+            assigned = "LEFT" if self._single_flip_streak >= 5 else "RIGHT"
+        elif d_left < 260.0 and d_left < d_right:
+            if mp_label == "RIGHT" and mp_score >= 0.88:
                 self._single_flip_streak += 1
             else:
                 self._single_flip_streak = 0
-            assigned = "RIGHT" if self._single_flip_streak >= 2 else "LEFT"
+            assigned = "RIGHT" if self._single_flip_streak >= 3 else "LEFT"
         else:
             self._single_flip_streak = 0
             assigned = mp_label if mp_label is not None else ("RIGHT" if px >= (w * 0.42) else "LEFT")
@@ -335,6 +335,10 @@ class HandTracker:
             if palm_sz < 20.0:
                 return False, int(center[0]), int(center[1]), dist
 
+            # Kapalı yumruk parmak uçlarını başparmağa yaklaştırsa da çimdik olarak algılanmamalı
+            if HandTracker.is_fist(landmarks):
+                return False, int(center[0]), int(center[1]), dist
+
             # Düz açık elin kameraya yan (profil) dönmesiyle oluşan sahte 2B çakışmaları ele
             if not was_pinching:
                 w0 = np.array(landmarks[0][:2], dtype=np.float32)
@@ -373,3 +377,91 @@ class HandTracker:
         palm_sz = HandTracker.get_hand_depth_size(landmarks)
         on_thresh = min(42.0, max(18.0, palm_sz * 0.27))
         return float(pinch_dist) >= on_thresh
+
+    @staticmethod
+    def is_fist(landmarks):
+        """
+        Elin kapalı yumruk halinde olup olmadığını dönüşten bağımsız 2B eklem oranlarıyla algılar.
+        Dört uzun parmağın tamamı avuç içine kıvrılmış ve başparmak yumruğa bitişik olmalıdır;
+        çimdik (pinch), açık el, işaret ve başparmak yukarı pozlarını yumruk saymaz.
+        """
+        if not landmarks or len(landmarks) < 21:
+            return False
+
+        palm_sz = HandTracker.get_hand_depth_size(landmarks)
+        if palm_sz < 20.0:
+            return False
+
+        pts = np.asarray([(float(p[0]), float(p[1])) for p in landmarks], dtype=np.float32)
+        wrist = pts[0]
+        palm_center = (pts[0] + pts[5] + pts[9] + pts[13] + pts[17]) * 0.2
+
+        # Dört uzun parmağın her biri için uç nokta (tip) orta eklemden (PIP) daha dışarıda olmamalı
+        # ve avuç merkezine yakın kıvrılmış olmalıdır.
+        for mcp_idx, pip_idx, tip_idx in ((5, 6, 8), (9, 10, 12), (13, 14, 16), (17, 18, 20)):
+            d_tip_w = float(np.linalg.norm(pts[tip_idx] - wrist))
+            d_pip_w = float(np.linalg.norm(pts[pip_idx] - wrist))
+            d_mcp_w = float(np.linalg.norm(pts[mcp_idx] - wrist))
+            d_tip_p = float(np.linalg.norm(pts[tip_idx] - palm_center))
+
+            if d_tip_w > d_pip_w * 1.05:
+                return False
+            if d_tip_w > d_mcp_w * 1.28:
+                return False
+            if d_tip_p > palm_sz * 0.82:
+                return False
+
+        # Başparmak yukarı (thumbs-up) pozunu elemek için başparmak ucunun yumruk gövdesine yakınlığını iste
+        thumb_tip = pts[4]
+        min_thumb_dist = min(
+            float(np.linalg.norm(thumb_tip - pts[5])),
+            float(np.linalg.norm(thumb_tip - pts[6])),
+            float(np.linalg.norm(thumb_tip - pts[9])),
+            float(np.linalg.norm(thumb_tip - pts[10])),
+            float(np.linalg.norm(thumb_tip - palm_center)),
+        )
+        return min_thumb_dist <= palm_sz * 0.78
+
+    @staticmethod
+    def is_peace_sign(landmarks):
+        """
+        İşaret ve orta parmağın açık (V / zafer işareti), yüzük ve serçe parmağın ise
+        kapalı olduğu hızlı klonlama jestini algılar.
+        """
+        if not landmarks or len(landmarks) < 21:
+            return False
+
+        palm_sz = HandTracker.get_hand_depth_size(landmarks)
+        if palm_sz < 20.0:
+            return False
+
+        if HandTracker.is_fist(landmarks):
+            return False
+        is_pinch, _, _, _ = HandTracker.get_pinch(landmarks, adaptive=True, was_pinching=False)
+        if is_pinch:
+            return False
+
+        pts = np.asarray([(float(p[0]), float(p[1])) for p in landmarks], dtype=np.float32)
+        wrist = pts[0]
+        palm_center = (pts[0] + pts[5] + pts[9] + pts[13] + pts[17]) * 0.2
+
+        # İşaret (8) ve orta (12) parmaklar belirgin biçimde açık/yukarıda olmalı
+        for pip_idx, tip_idx in ((6, 8), (10, 12)):
+            if pts[tip_idx][1] >= pts[pip_idx][1]:
+                return False
+            d_tip_w = float(np.linalg.norm(pts[tip_idx] - wrist))
+            d_pip_w = float(np.linalg.norm(pts[pip_idx] - wrist))
+            if d_tip_w <= d_pip_w * 1.10:
+                return False
+
+        # Yüzük (16) ve serçe (20) parmaklar avuç içine kıvrılmış/kapalı olmalı
+        for pip_idx, tip_idx in ((14, 16), (18, 20)):
+            d_tip_w = float(np.linalg.norm(pts[tip_idx] - wrist))
+            d_pip_w = float(np.linalg.norm(pts[pip_idx] - wrist))
+            d_tip_p = float(np.linalg.norm(pts[tip_idx] - palm_center))
+            if d_tip_w > d_pip_w * 1.06 or d_tip_p > palm_sz * 0.90:
+                return False
+
+        # İki parmak arası hafif V açıklığı olmalı (yapışık/yan dönmüş el hareketlerini eler)
+        spread = float(np.linalg.norm(pts[8] - pts[12]))
+        return spread >= palm_sz * 0.16
