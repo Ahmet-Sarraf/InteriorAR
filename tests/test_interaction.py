@@ -15,7 +15,7 @@ from src.controller import StudioController
 from src.cursor import AirCursor
 from src.drawer import FurnitureDrawer
 from src.furniture import FurnitureItem
-from src.gesture import DwellTimer
+from src.gesture import DwellTimer, FistLockTimer, WaveExitDetector
 from src.hand_tracker import HandTracker
 from src.physics import (
     compute_left_hand_anchor_transform,
@@ -46,6 +46,34 @@ def _make_hand(cx, cy, tip_dist=12.0):
     lm[17] = (cx + 22, cy + 5, 0.0)
     lm[4] = (cx - 6, cy - 25, 0.0)
     lm[8] = (cx - 6 + tip_dist, cy - 25, 0.0)
+    return lm
+
+
+def _make_fist_hand(cx, cy, scale=1.0):
+    """Testler için tüm parmakları avuç içine kıvrılmış 21 noktalı kapalı yumruk iskeleti üretir."""
+    s = float(scale)
+    lm = [(cx, cy, 0.0)] * 21
+    # Bilek ve tarak kemikleri (MCP)
+    lm[0] = (cx, cy + 68.0 * s, 0.0)
+    lm[5] = (cx - 24.0 * s, cy + 2.0 * s, 0.0)
+    lm[9] = (cx - 4.0 * s, cy - 4.0 * s, 0.0)
+    lm[13] = (cx + 14.0 * s, cy + 1.0 * s, 0.0)
+    lm[17] = (cx + 30.0 * s, cy + 10.0 * s, 0.0)
+    # Orta eklemler (PIP) ve avuç içine kıvrılmış uç noktalar (TIP)
+    for mcp_i, pip_i, dip_i, tip_i, ox in (
+        (5, 6, 7, 8, -24.0),
+        (9, 10, 11, 12, -4.0),
+        (13, 14, 15, 16, 14.0),
+        (17, 18, 19, 20, 30.0),
+    ):
+        lm[pip_i] = (cx + ox * s, cy - 16.0 * s, 0.0)
+        lm[dip_i] = (cx + ox * 0.85 * s, cy + 6.0 * s, 0.0)
+        lm[tip_i] = (cx + ox * 0.70 * s, cy + 20.0 * s, 0.0)
+    # Başparmak yumruk ön yüzüne bitişik
+    lm[1] = (cx - 24.0 * s, cy + 48.0 * s, 0.0)
+    lm[2] = (cx - 34.0 * s, cy + 28.0 * s, 0.0)
+    lm[3] = (cx - 26.0 * s, cy + 8.0 * s, 0.0)
+    lm[4] = (cx - 10.0 * s, cy + 2.0 * s, 0.0)
     return lm
 
 
@@ -189,7 +217,7 @@ class TestInteraction(unittest.TestCase):
         tb_ids = [b["id"] for b in tb_btns]
         self.assertEqual(
             tb_ids,
-            ["delete_item", "clear_room", "undo", "redo", "save", "load", "snapshot"],
+            ["delete_item", "clone_item", "clear_room", "undo", "redo", "save", "load", "snapshot"],
         )
         # Hiçbir üst çubuk etiketinde klavye kısayol parantezi olmamalı
         for b in tb_btns:
@@ -704,6 +732,311 @@ class TestInteraction(unittest.TestCase):
         self.assertEqual(ctrl_bath.room.room_id, "banyo")
         self.assertEqual(len(ctrl_bath.scene_items), 1)
         self.assertIn("Lavabo", ctrl_bath.scene_items[0].name)
+
+    def test_fist_detection_and_pinch_rejection(self):
+        """Kapalı yumruğun doğru algılandığını, çimdik/işaret/başparmak-yukarı pozlarının elendiğini doğrular."""
+        fist = _make_fist_hand(640.0, 360.0)
+        self.assertTrue(HandTracker.is_fist(fist))
+
+        # Kapalı yumruk adaptif çimdik olarak yanlış tetiklenmemeli
+        is_pinch, _, _, _ = HandTracker.get_pinch(fist, adaptive=True, was_pinching=False)
+        self.assertFalse(is_pinch)
+
+        # 90° yana eğilmiş yumruk da dönüşten bağımsız algılanmalı
+        cx, cy = 640.0, 360.0
+        tilted_fist = [(cx - (y - cy), cy + (x - cx), z) for x, y, z in fist]
+        self.assertTrue(HandTracker.is_fist(tilted_fist))
+
+        # İşaret/çimdik eli yumruk sayılmamalı
+        self.assertFalse(HandTracker.is_fist(_make_hand(640.0, 360.0, tip_dist=10.0)))
+        self.assertFalse(HandTracker.is_fist(_make_hand(640.0, 360.0, tip_dist=65.0)))
+
+        # Başparmak yukarı (thumbs-up) yumruk sayılmamalı
+        thumbs_up = list(fist)
+        thumbs_up[4] = (640.0 - 30.0, 360.0 - 95.0, 0.0)
+        self.assertFalse(HandTracker.is_fist(thumbs_up))
+
+    def test_fist_lock_timer_hold_flicker_and_release_latch(self):
+        """FistLockTimer'ın 2 sn tutmayla tetiklendiğini, anlık kopmayı tolere ettiğini ve bırakmadan tekrar tetiklenmediğini doğrular."""
+        timer = FistLockTimer(hold_time=2.0, release_grace=0.22, rearm_release_time=0.18)
+
+        # 0.0s -> 1.0s yarı ilerleme
+        p0, trig, hold = timer.update(True, now=10.0)
+        self.assertAlmostEqual(p0, 0.0, places=3)
+        self.assertFalse(trig)
+        self.assertTrue(hold)
+
+        p1, trig, hold = timer.update(True, now=11.0)
+        self.assertAlmostEqual(p1, 0.5, places=2)
+        self.assertFalse(trig)
+
+        # 0.12 sn'lik anlık algılama kopması sayacı sıfırlamamalı
+        p_gap, trig, hold = timer.update(False, now=11.12)
+        self.assertGreater(p_gap, 0.45)
+        self.assertFalse(trig)
+        self.assertTrue(hold)
+
+        # 2.0 sn dolunca tek karede tetiklenmeli
+        p2, trig, hold = timer.update(True, now=12.02)
+        self.assertEqual(p2, 1.0)
+        self.assertTrue(trig)
+        self.assertTrue(hold)
+
+        # Yumruğu bırakmadan tutmaya devam etmek ikinci kez tetiklememeli
+        for dt in (0.5, 1.5, 2.5):
+            p_hold, trig_again, _ = timer.update(True, now=12.02 + dt)
+            self.assertEqual(p_hold, 0.0)
+            self.assertFalse(trig_again)
+
+        # Yumruğu bırakıp 0.25 sn sonra tekrar 2 sn tutunca yeniden tetiklenmeli
+        timer.update(False, now=15.0)
+        timer.update(False, now=15.25)
+        timer.update(True, now=15.4)
+        p_unlock, trig_unlock, _ = timer.update(True, now=17.45)
+        self.assertEqual(p_unlock, 1.0)
+        self.assertTrue(trig_unlock)
+
+    def test_controller_fist_lock_freezes_hands_and_unlocks_on_second_hold(self):
+        """2 sn yumrukla el kontrolünün kilitlendiğini, kilitliyken tüm el hareketlerinin yoksayıldığını ve 2 sn yumrukla açıldığını doğrular."""
+        ctrl = StudioController(BASE_DIR)
+        base_bg = ctrl.room.get_studio_canvas(1280, 720).copy()
+        item = ctrl.scene_items[0]
+        item.render(base_bg.copy())
+        start_pos = (float(item.pos[0]), float(item.pos[1]))
+        start_scale = float(item.scale)
+        start_rot = float(item.rotation_y)
+
+        # 1. 2 saniye boyunca sağ el yumruğu tut -> kilit aktif olmalı
+        fist_hand = _make_fist_hand(640.0, 360.0)
+        t = 100.0
+        ctrl.process_fist_lock(fist_hand, None, HandTracker, frame_h=720, now=t)
+        self.assertFalse(ctrl.is_input_locked)
+        self.assertTrue(ctrl.fist_hold_active)
+
+        ctrl.process_fist_lock(fist_hand, None, HandTracker, frame_h=720, now=t + 1.0)
+        self.assertFalse(ctrl.is_input_locked)
+        self.assertAlmostEqual(ctrl.fist_lock_progress, 0.5, places=2)
+
+        # Kilitleme sırasında çizim hattı ilerleme çubuğunu hatasız çizmeli
+        frame_locking = base_bg.copy()
+        ctrl.render(frame_locking, None, None, (None, None), 60.0)
+        self.assertEqual(frame_locking.shape, (720, 1280, 3))
+
+        ctrl.process_fist_lock(fist_hand, None, HandTracker, frame_h=720, now=t + 2.05)
+        self.assertTrue(ctrl.is_input_locked)
+        self.assertIsNone(ctrl.held_item)
+
+        # Yumruğu bırak
+        open_hand = _make_hand(item.pos[0], item.pos[1] + 25.0, tip_dist=70.0)
+        ctrl.process_fist_lock(open_hand, None, HandTracker, frame_h=720, now=t + 2.2)
+        ctrl.process_fist_lock(open_hand, None, HandTracker, frame_h=720, now=t + 2.45)
+        self.assertTrue(ctrl.is_input_locked)
+
+        # 2. Kilitliyken çimdik, sürükleme, sol el ölçekleme/döndürme tamamen yoksayılmalı
+        pinch_right = _make_hand(item.pos[0], item.pos[1] + 25.0, tip_dist=10.0)
+        pinch_left = _make_hand(280.0, 360.0, tip_dist=10.0)
+        for step in range(5):
+            shifted_left = _make_hand(280.0 + step * 35.0, 360.0 - step * 30.0, tip_dist=10.0)
+            ctrl.process_fist_lock(pinch_right, shifted_left, HandTracker, frame_h=720, now=t + 3.0 + step * 0.05)
+            ctrl.process_left_hand(shifted_left, HandTracker, frame_h=720, frame_w=1280)
+            ctrl.process_pointer(pinch_right, shifted_left, HandTracker, base_bg, 1280, 720)
+
+        self.assertIsNone(ctrl.held_item)
+        self.assertIsNone(ctrl.cursor_pos)
+        self.assertIsNone(ctrl.left_ctrl_pt)
+        self.assertFalse(ctrl.is_scaling_mode)
+        self.assertEqual((float(item.pos[0]), float(item.pos[1])), start_pos)
+        self.assertEqual(float(item.scale), start_scale)
+        self.assertEqual(float(item.rotation_y), start_rot)
+
+        # Kilitli durum arayüzü ve PiP göstergesi hatasız çizilmeli
+        frame_locked = base_bg.copy()
+        ctrl.render(frame_locked, np.zeros((360, 640, 3), dtype=np.uint8), None, (None, None), 60.0)
+        self.assertEqual(frame_locked.shape, (720, 1280, 3))
+
+        # 3. Kilitliyken tekrar 2 saniye yumruk tut -> kilit açılmalı
+        ctrl.process_fist_lock(fist_hand, None, HandTracker, frame_h=720, now=t + 5.0)
+        self.assertTrue(ctrl.is_input_locked)
+        ctrl.process_fist_lock(fist_hand, None, HandTracker, frame_h=720, now=t + 7.05)
+        self.assertFalse(ctrl.is_input_locked)
+
+        # Yumruğu bırakıp koruma süresi geçtikten sonra normal imleç takibi geri dönmeli
+        ctrl.process_fist_lock(open_hand, None, HandTracker, frame_h=720, now=t + 7.2)
+        ctrl.process_fist_lock(open_hand, None, HandTracker, frame_h=720, now=t + 7.45)
+        ctrl._unlock_guard_until = 0.0
+        ctrl.process_pointer(open_hand, None, HandTracker, base_bg, 1280, 720)
+        self.assertIsNotNone(ctrl.cursor_pos)
+
+    def test_wave_exit_detector_triggers_on_open_hand_wave_and_ignores_other_motions(self):
+        """Açık elle yanlara el sallamanın çıkışı tetiklediğini; tek hamle, dikey hareket, yumruk ve işaretin tetiklemediğini doğrular."""
+        def make_open_hand(cx, cy):
+            lm = [(cx, cy, 0.0)] * 21
+            lm[0] = (cx, cy + 75.0, 0.0)
+            lm[5] = (cx - 26.0, cy + 5.0, 0.0)
+            lm[9] = (cx - 4.0, cy, 0.0)
+            lm[13] = (cx + 16.0, cy + 4.0, 0.0)
+            lm[17] = (cx + 34.0, cy + 12.0, 0.0)
+            for pip_i, tip_i, ox in ((6, 8, -26.0), (10, 12, -4.0), (14, 16, 16.0), (18, 20, 34.0)):
+                lm[pip_i] = (cx + ox, cy - 35.0, 0.0)
+                lm[tip_i] = (cx + ox, cy - 80.0, 0.0)
+            lm[3] = (cx - 42.0, cy + 18.0, 0.0)
+            lm[4] = (cx - 60.0, cy + 2.0, 0.0)
+            return lm
+
+        det = WaveExitDetector(window_s=1.50, required_swings=3, min_swing_px=48.0)
+
+        # 1. Dikey hareket (çekmece açma/kapatma) el sallama tetiklememeli
+        t = 10.0
+        for y in (460.0, 350.0, 470.0, 340.0):
+            prog, trig = det.update(make_open_hand(640.0, y), HandTracker, now=t)
+            self.assertFalse(trig)
+            t += 0.15
+
+        # 2. Tek parmak işaret veya kapalı yumruk yanlara sallansa bile tetiklememeli
+        det.reset()
+        for x in (520.0, 720.0, 500.0, 740.0):
+            _, trig_pt = det.update(_make_hand(x, 360.0, tip_dist=65.0), HandTracker, now=t)
+            self.assertFalse(trig_pt)
+            _, trig_f = det.update(_make_fist_hand(x, 360.0), HandTracker, now=t)
+            self.assertFalse(trig_f)
+            t += 0.15
+
+        # 3. Açık elle Sağ -> Sol -> Sağ 3 yatay salınım çıkışı tetiklemeli
+        det.reset()
+        t = 20.0
+        xs = (640.0, 740.0, 560.0, 740.0)
+        triggered = False
+        saw_progress = False
+        for x in xs:
+            prog, trig = det.update(make_open_hand(x, 360.0), HandTracker, now=t)
+            if 0.0 < prog < 1.0:
+                saw_progress = True
+            if trig:
+                triggered = True
+            t += 0.18
+        self.assertTrue(saw_progress)
+        self.assertTrue(triggered)
+
+    def test_fullscreen_letterbox_and_top_hud_text_fitting(self):
+        """Tam ekran 16:10 / 21:9 kenarlık eşlemesinin oranı koruduğunu ve uzun HUD metinlerinin taşmadan çizildiğini doğrular."""
+        from main import _present_frame_for_window
+
+        frame = np.full((720, 1280, 3), 100, dtype=np.uint8)
+        # 16:9 aynı oran -> dokunmadan döner
+        same = _present_frame_for_window(frame, 1920, 1080)
+        self.assertEqual(same.shape, (720, 1280, 3))
+
+        # 16:10 MacBook tam ekran (1512x982) -> üst/alt stüdyo kenarlığı ekler, genişliği korur
+        mac_fs = _present_frame_for_window(frame, 1512, 982)
+        self.assertEqual(mac_fs.shape[1], 1280)
+        self.assertGreater(mac_fs.shape[0], 720)
+        self.assertAlmostEqual(mac_fs.shape[1] / mac_fs.shape[0], 1512.0 / 982.0, places=2)
+
+        # 21:9 ultra geniş ekran -> sol/sağ stüdyo kenarlığı ekler, yüksekliği korur
+        uw_fs = _present_frame_for_window(frame, 2560, 1080)
+        self.assertEqual(uw_fs.shape[0], 720)
+        self.assertGreater(uw_fs.shape[1], 1280)
+        self.assertAlmostEqual(uw_fs.shape[1] / uw_fs.shape[0], 2560.0 / 1080.0, places=2)
+
+        # Uzun mod/durum metni ve 3 sn el sallama geri sayım katmanı hatasız çizilmeli
+        from main import WAVE_EXIT_DELAY_SECONDS
+        self.assertEqual(WAVE_EXIT_DELAY_SECONDS, 3.0)
+        canvas = np.zeros((720, 1280, 3), dtype=np.uint8)
+        UIOverlay.draw_hud(canvas, 60.0, "ÇOK UZUN BİR MOD METNİ " * 5)
+        UIOverlay.draw_status_banner(canvas, "ÇOK UZUN BİR DURUM MESAJI " * 6, status_type="INFO")
+        UIOverlay.draw_wave_exit_overlay(canvas, progress=0.67, exiting=False)
+        UIOverlay.draw_wave_exit_overlay(canvas, progress=0.5, exiting=True, countdown_s=1.5, total_s=3.0)
+        self.assertEqual(canvas.shape, (720, 1280, 3))
+
+    def test_loaded_saved_room_starts_automatically_locked(self):
+        """Kayıtlı bir oda auto_load=True ile açıldığında otomatik kilitli geldiğini, yeni odanın ise açık başladığını doğrular."""
+        from src.templates import SceneHistory
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Önce geçici klasörde örnek bir kayıtlı oda oluştur
+            room = VirtualRoom(room_id="standart")
+            chair = FurnitureItem("Modern Berjer", os.path.join(MODELS_DIR, "chairModernCushion.obj"), initial_pos=(640, 440), initial_scale=135.0)
+            hist = SceneHistory(base_dir=tmp, room_id="standart", package_id="ev_demo")
+            hist.save_to_disk([chair], room=room)
+
+            # Kayıtlı oda auto_load=True ile açıldığında otomatik kilitli gelmeli
+            ctrl_class = StudioController
+            orig_models_dir = os.path.join(tmp, "assets", "models")
+            os.makedirs(os.path.dirname(orig_models_dir), exist_ok=True)
+            os.symlink(MODELS_DIR, orig_models_dir)
+            loaded_ctrl = ctrl_class(
+                tmp,
+                room_id="standart",
+                package_id="ev_demo",
+                package_name="Örnek Ev Paketi",
+                auto_load=True,
+            )
+            self.assertTrue(loaded_ctrl.loaded_from_save)
+            self.assertTrue(loaded_ctrl.is_input_locked)
+            self.assertEqual(loaded_ctrl.current_mode, "EL KONTROLÜ KİLİTLİ")
+
+        # Kaydı olmayan sıfır oda kilitli başlamamalı
+        fresh_ctrl = StudioController(BASE_DIR, room_id="standart", auto_load=False)
+        self.assertFalse(fresh_ctrl.loaded_from_save)
+        self.assertFalse(fresh_ctrl.is_input_locked)
+
+    def test_peace_sign_and_toolbar_clone_preserve_scale_and_rotation(self):
+        """V (iki parmak) jesti ve üst KOPYALA düğmesinin mobilyayı boyutu, yönü ve rengiyle klonladığını doğrular."""
+        def make_peace_hand(cx, cy):
+            lm = _make_fist_hand(cx, cy)
+            # İşaret (6-8) ve orta (10-12) parmaklar V biçiminde açık
+            lm[6] = (cx - 26.0, cy - 30.0, 0.0)
+            lm[7] = (cx - 32.0, cy - 58.0, 0.0)
+            lm[8] = (cx - 38.0, cy - 86.0, 0.0)
+            lm[10] = (cx + 2.0, cy - 34.0, 0.0)
+            lm[11] = (cx + 8.0, cy - 64.0, 0.0)
+            lm[12] = (cx + 14.0, cy - 92.0, 0.0)
+            return lm
+
+        peace = make_peace_hand(640.0, 440.0)
+        self.assertTrue(HandTracker.is_peace_sign(peace))
+        self.assertFalse(HandTracker.is_peace_sign(_make_fist_hand(640.0, 440.0)))
+        self.assertFalse(HandTracker.is_peace_sign(_make_hand(640.0, 440.0, tip_dist=65.0)))
+        self.assertFalse(HandTracker.is_peace_sign(_make_hand(640.0, 440.0, tip_dist=10.0)))
+
+        # 1. Üst araç çubuğu KOPYALA butonu boyutu, yönü ve rengi koruyarak klonlamalı
+        ctrl = StudioController(BASE_DIR)
+        base_bg = ctrl.room.get_studio_canvas(1280, 720).copy()
+        orig = ctrl.scene_items[0]
+        orig.scale = 188.5
+        orig.rotation_y = 273.0
+        orig.custom_color = (50, 160, 45)
+        ctrl.active_menu_item = orig
+
+        ctrl.trigger_toolbar_action("clone_item", base_bg)
+        self.assertEqual(len(ctrl.scene_items), 2)
+        cloned = ctrl.held_item
+        self.assertIsNotNone(cloned)
+        self.assertIsNot(cloned, orig)
+        self.assertAlmostEqual(cloned.scale, 188.5, places=2)
+        self.assertAlmostEqual(cloned.rotation_y, 273.0, places=2)
+        self.assertEqual(cloned.custom_color, (50, 160, 45))
+
+        # Klonlanan eşyayı bırak ve bu kez 0.8 sn V jestiyle klonlamayı doğrula
+        ctrl.release_held_item(allow_trash=False)
+        self.assertIsNone(ctrl.held_item)
+        ctrl.active_menu_item = orig
+        ctrl.clone_gesture_timer.hold_time = 0.05
+        ctrl._update_peace_clone_gesture(peace, None, HandTracker, is_pinching=False, now=50.0)
+        self.assertTrue(ctrl.clone_gesture_active)
+        ctrl._update_peace_clone_gesture(peace, None, HandTracker, is_pinching=False, now=50.06)
+
+        self.assertEqual(len(ctrl.scene_items), 3)
+        cloned2 = ctrl.held_item
+        self.assertIsNotNone(cloned2)
+        self.assertAlmostEqual(cloned2.scale, 188.5, places=2)
+        self.assertAlmostEqual(cloned2.rotation_y, 273.0, places=2)
+        self.assertEqual(cloned2.custom_color, (50, 160, 45))
+
+        # Klonlama ilerleme katmanı hatasız çizilmeli
+        frame = base_bg.copy()
+        UIOverlay.draw_clone_gesture_overlay(frame, item_name=orig.name, progress=0.65)
+        self.assertEqual(frame.shape, (720, 1280, 3))
 
 
 if __name__ == "__main__":
