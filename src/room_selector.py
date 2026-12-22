@@ -355,9 +355,9 @@ class RoomSelector:
     def _draw_footer(self, frame):
         """Ekranın alt kısmına sağ el kullanım ve çıkış kısayolu ipucunu çizer."""
         if self.show_back_button:
-            hint = "SAĞ EL: Oda seçin veya ← GERİ ile paketlere dönün (1.8 sn bekle veya sabit çimdik)   •   ÇIKIŞ: Q / ESC"
+            hint = "SAĞ EL: Oda seçin veya ← GERİ ile paketlere dönün (1.8 sn bekle / çimdik)   •   ÇIKIŞ: El Salla / Q / ESC"
         else:
-            hint = "SAĞ EL: Oda kartını seçin (1.8 sn bekle veya sabit çimdik)   •   ÇIKIŞ: Q / ESC"
+            hint = "SAĞ EL: Oda kartını seçin (1.8 sn bekle / çimdik)   •   ÇIKIŞ: El Salla / Q / ESC"
         (tw, _), _ = get_text_size(hint, 0.38, 1)
         put_text(frame, hint, ((self.w - tw) // 2, self.h - 18), 0.38, (145, 160, 178), 1)
 

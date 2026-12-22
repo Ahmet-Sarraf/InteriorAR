@@ -7,30 +7,57 @@ from src.text_renderer import put_text, get_text_size
 class FeedbackOverlay:
     """Üst HUD, durum bandı, PiP kamera önizlemesi ve sol el dönüşüm kadranı çizim mixin sınıfı."""
 
+    @staticmethod
+    def _fit_text_width(text, max_width, start_scale=0.44, min_scale=0.33, thickness=1):
+        """Metni belirtilen piksel genişliğine sığdırır; gerekirse yazı ölçeğini küçültür ve kırpar."""
+        text = str(text)
+        scale = float(start_scale)
+        while scale >= min_scale:
+            (tw, _), _ = get_text_size(text, scale, thickness)
+            if tw <= max_width:
+                return text, scale
+            scale = round(scale - 0.03, 2)
+
+        scale = float(min_scale)
+        ellipsis = "..."
+        trimmed = text
+        while len(trimmed) > 3:
+            cand = trimmed.rstrip() + ellipsis
+            (tw, _), _ = get_text_size(cand, scale, thickness)
+            if tw <= max_width:
+                return cand, scale
+            trimmed = trimmed[:-2]
+        return ellipsis, scale
+
     @classmethod
     def draw_hud(cls, frame, fps, mode_text):
         """Yarı saydam cam görünümlü üst durum çubuğunu ve FPS sayacını çizer."""
-        h, w = frame.shape[:2]
+        _, w = frame.shape[:2]
 
-        bar_height = 46
-        blend_rect(frame, 0, 0, w, bar_height, (18, 20, 25), 0.82)
+        bar_height = 42
+        blend_rect(frame, 0, 0, w, bar_height, (18, 20, 25), 0.88)
 
         cv2.line(frame, (0, bar_height), (w, bar_height), (0, 215, 255), 2)
 
-        put_text(frame, "InteriorAR Studio", (16, 31), 0.68, (255, 255, 255), 2)
-        put_text(frame, f"|  Mod: {mode_text}", (240, 30), 0.52, (0, 255, 200), 2)
-
+        put_text(frame, "InteriorAR Studio", (16, 29), 0.64, (255, 255, 255), 2)
         fps_text = f"{int(fps)} FPS"
-        put_text(frame, fps_text, (w - 105, 30), 0.56, (0, 255, 120), 2)
+        (fps_w, _), _ = get_text_size(fps_text, 0.52, 2)
+        fps_x = w - fps_w - 18
+        mode_x = 232
+        max_mode_w = max(160, fps_x - mode_x - 20)
+        fitted_mode, mode_scale = cls._fit_text_width(f"|  Mod: {mode_text}", max_mode_w, start_scale=0.49, min_scale=0.36, thickness=2)
+        put_text(frame, fitted_mode, (mode_x, 28), mode_scale, (0, 255, 200), 2)
+
+        put_text(frame, fps_text, (fps_x, 28), 0.52, (0, 255, 120), 2)
 
     @classmethod
     def draw_status_banner(cls, frame, message, status_type="INFO"):
-        """Üst HUD çubuğunun hemen altına geri bildirim mesaj bandını çizer."""
-        h, w = frame.shape[:2]
-        banner_h = 36
-        by = 54
+        """Üst HUD çubuğunun hemen altına taşma yapmayan geri bildirim mesaj bandını çizer."""
+        _, w = frame.shape[:2]
+        banner_h = 30
+        by = 48
         bx1 = 18
-        bx2 = w - 210
+        bx2 = w - 208
 
         if status_type == "HOLDING":
             bg_col = (16, 38, 44)
@@ -48,10 +75,12 @@ class FeedbackOverlay:
         blend_rect(frame, bx1, by, bx2, by + banner_h, bg_col, 0.88)
         cv2.rectangle(frame, (bx1, by), (bx2, by + banner_h), border_col, 1, cv2.LINE_AA)
 
-        put_text(frame, message, (bx1 + 14, by + 24), 0.45, (240, 240, 245), 1)
+        max_msg_w = max(120, (bx2 - bx1) - 24)
+        fitted_msg, msg_scale = cls._fit_text_width(message, max_msg_w, start_scale=0.42, min_scale=0.33, thickness=1)
+        put_text(frame, fitted_msg, (bx1 + 12, by + 20), msg_scale, (240, 240, 245), 1)
 
     @staticmethod
-    def draw_pip_camera(frame, camera_feed, pos=(20, 60), size=(180, 115), clahe_active=False):
+    def draw_pip_camera(frame, camera_feed, pos=(20, 60), size=(180, 115), clahe_active=False, locked=False):
         """Sağ üst köşeye küçük resim-içinde-resim (PiP) canlı kamera önizlemesini çizer."""
         if camera_feed is None:
             return
@@ -63,9 +92,158 @@ class FeedbackOverlay:
 
         pip_small = cv2.resize(camera_feed, (pw, ph))
         frame[y:y+ph, x:x+pw] = pip_small
-        cv2.rectangle(frame, (x, y), (x + pw, y + ph), (0, 255, 180) if clahe_active else (0, 215, 255), 1, cv2.LINE_AA)
-        lbl = "KAMERA + CLAHE" if clahe_active else "CANLI KAMERA"
-        put_text(frame, lbl, (x + 8, y + 16), 0.33, (0, 255, 180) if clahe_active else (0, 215, 255), 1)
+        if locked:
+            border_col = (40, 150, 255)
+            lbl = "KİLİTLİ • YUMRUK 2 sn"
+        elif clahe_active:
+            border_col = (0, 255, 180)
+            lbl = "KAMERA + CLAHE"
+        else:
+            border_col = (0, 215, 255)
+            lbl = "CANLI KAMERA"
+        cv2.rectangle(frame, (x, y), (x + pw, y + ph), border_col, 2 if locked else 1, cv2.LINE_AA)
+        put_text(frame, lbl, (x + 8, y + 16), 0.31 if locked else 0.33, border_col, 1)
+
+    @classmethod
+    def draw_fist_lock_overlay(cls, frame, is_locked=False, progress=0.0, hold_seconds=2.0):
+        """Yumrukla el takibi kilitleme/açma sayacını ve kilitli durum rozetini üst orta alanda çizer."""
+        prog = max(0.0, min(1.0, float(progress)))
+        if not is_locked and prog <= 0.0:
+            return
+
+        _, w = frame.shape[:2]
+        cx = w // 2
+
+        if prog > 0.0:
+            rem = max(0.0, float(hold_seconds) * (1.0 - prog))
+            if is_locked:
+                title = f"YUMRUK ALGILANDI  •  KİLİT AÇILIYOR ({rem:.1f} sn)"
+                bg_col = (18, 42, 30)
+                border_col = (60, 245, 155)
+                bar_col = (60, 250, 160)
+                txt_col = (210, 255, 230)
+            else:
+                title = f"YUMRUK ALGILANDI  •  EL KONTROLÜ KİLİTLENİYOR ({rem:.1f} sn)"
+                bg_col = (22, 30, 52)
+                border_col = (40, 175, 255)
+                bar_col = (40, 185, 255)
+                txt_col = (230, 245, 255)
+
+            (tw, th), _ = get_text_size(title, 0.43, 2)
+            box_w = max(380, tw + 36)
+            box_h = 52
+            x1 = max(18, cx - box_w // 2)
+            x2 = min(w - 18, x1 + box_w)
+            y1, y2 = 122, 122 + box_h
+
+            blend_rect(frame, x1, y1, x2, y2, bg_col, 0.92)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), border_col, 2, cv2.LINE_AA)
+            put_text(frame, title, (x1 + (x2 - x1 - tw) // 2, y1 + th + 9), 0.43, txt_col, 2)
+
+            # Yatay ilerleme çubuğu
+            bar_x1, bar_x2 = x1 + 16, x2 - 16
+            bar_y1, bar_y2 = y2 - 14, y2 - 6
+            cv2.rectangle(frame, (bar_x1, bar_y1), (bar_x2, bar_y2), (40, 46, 58), -1)
+            fill_w = int((bar_x2 - bar_x1) * prog)
+            if fill_w > 0:
+                cv2.rectangle(frame, (bar_x1, bar_y1), (bar_x1 + fill_w, bar_y2), bar_col, -1)
+            cv2.rectangle(frame, (bar_x1, bar_y1), (bar_x2, bar_y2), border_col, 1, cv2.LINE_AA)
+            return
+
+        # Kilit etkin ve yumruk bekleniyor
+        label = "EL KONTROLÜ KİLİTLİ  •  Açmak için 2.0 sn yumruk yapın"
+        (tw, th), _ = get_text_size(label, 0.41, 2)
+        box_w = tw + 32
+        box_h = 32
+        x1 = max(18, cx - box_w // 2)
+        x2 = min(w - 18, x1 + box_w)
+        y1, y2 = 122, 122 + box_h
+        blend_rect(frame, x1, y1, x2, y2, (20, 28, 56), 0.92)
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (40, 165, 255), 2, cv2.LINE_AA)
+        put_text(frame, label, (x1 + 16, y1 + th + 7), 0.41, (235, 245, 255), 2)
+
+    @classmethod
+    def draw_wave_exit_overlay(cls, frame, progress=0.0, exiting=False, countdown_s=None, total_s=3.0):
+        """El sallama algılandığında veya 3 sn'lik kapanış geri sayımı sürerken görsel kart çizer."""
+        prog = max(0.0, min(1.0, float(progress)))
+        if not exiting and prog <= 0.0:
+            return
+
+        h, w = frame.shape[:2]
+        cx = w // 2
+        if exiting:
+            rem = max(0.0, float(countdown_s)) if countdown_s is not None else 0.0
+            title = (
+                f"HOŞÇA KALIN  •  Uygulama {rem:.1f} sn içinde kapanıyor..."
+                if countdown_s is not None
+                else "HOŞÇA KALIN  •  Tasarım kaydedildi, uygulama kapatılıyor..."
+            )
+            sub = "Aktif oda otomatik olarak kaydedilecek"
+            bg_col = (24, 24, 52)
+            border_col = (80, 150, 255)
+            bar_col = (80, 175, 255)
+            txt_col = (240, 246, 255)
+            (tw, th), _ = get_text_size(title, 0.50, 2)
+            (sw, _), _ = get_text_size(sub, 0.36, 1)
+            box_w = min(w - 40, max(440, tw + 52))
+            box_h = 84 if countdown_s is not None else 60
+            x1 = cx - box_w // 2
+            y1 = h // 2 - box_h // 2
+            blend_rect(frame, x1, y1, x1 + box_w, y1 + box_h, bg_col, 0.94)
+            cv2.rectangle(frame, (x1, y1), (x1 + box_w, y1 + box_h), border_col, 2, cv2.LINE_AA)
+            if countdown_s is not None:
+                put_text(frame, title, (x1 + (box_w - tw) // 2, y1 + th + 14), 0.50, txt_col, 2)
+                put_text(frame, sub, (x1 + (box_w - sw) // 2, y1 + th + 38), 0.36, (185, 210, 235), 1)
+                bar_x1, bar_x2 = x1 + 20, x1 + box_w - 20
+                bar_y1, bar_y2 = y1 + box_h - 18, y1 + box_h - 9
+                cv2.rectangle(frame, (bar_x1, bar_y1), (bar_x2, bar_y2), (42, 46, 68), -1)
+                ratio = max(0.0, min(1.0, 1.0 - (rem / max(0.1, float(total_s)))))
+                fill_w = int((bar_x2 - bar_x1) * ratio)
+                if fill_w > 0:
+                    cv2.rectangle(frame, (bar_x1, bar_y1), (bar_x1 + fill_w, bar_y2), bar_col, -1)
+                cv2.rectangle(frame, (bar_x1, bar_y1), (bar_x2, bar_y2), border_col, 1, cv2.LINE_AA)
+            else:
+                put_text(frame, title, (x1 + (box_w - tw) // 2, y1 + (box_h + th) // 2 - 2), 0.50, txt_col, 2)
+            return
+
+        label = "EL SALLAMA ALGILANDI  •  Kapatmak için el sallamaya devam edin"
+        (tw, th), _ = get_text_size(label, 0.40, 2)
+        box_w = min(w - 40, tw + 32)
+        box_h = 34
+        x1 = cx - box_w // 2
+        y1 = 122
+        blend_rect(frame, x1, y1, x1 + box_w, y1 + box_h, (32, 22, 48), 0.92)
+        cv2.rectangle(frame, (x1, y1), (x1 + box_w, y1 + box_h), (120, 150, 255), 2, cv2.LINE_AA)
+        put_text(frame, label, (x1 + (box_w - tw) // 2, y1 + th + 7), 0.40, (240, 232, 255), 2)
+
+    @classmethod
+    def draw_clone_gesture_overlay(cls, frame, item_name="", progress=0.0):
+        """İki parmak (V) klonlama jesti tutulurken üst ortada ilerleme kartını çizer."""
+        prog = max(0.0, min(1.0, float(progress)))
+        if prog <= 0.0 or not item_name:
+            return
+
+        _, w = frame.shape[:2]
+        cx = w // 2
+        title = f"V İŞARETİ  •  KLONLANIYOR: {item_name} (%{int(prog * 100)})"
+        (tw, th), _ = get_text_size(title, 0.41, 2)
+        box_w = max(360, tw + 36)
+        box_h = 48
+        x1 = max(18, cx - box_w // 2)
+        x2 = min(w - 18, x1 + box_w)
+        y1, y2 = 122, 122 + box_h
+
+        blend_rect(frame, x1, y1, x2, y2, (16, 40, 30), 0.92)
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (105, 240, 110), 2, cv2.LINE_AA)
+        put_text(frame, title, (x1 + (x2 - x1 - tw) // 2, y1 + th + 8), 0.41, (215, 255, 220), 2)
+
+        bar_x1, bar_x2 = x1 + 16, x2 - 16
+        bar_y1, bar_y2 = y2 - 13, y2 - 6
+        cv2.rectangle(frame, (bar_x1, bar_y1), (bar_x2, bar_y2), (34, 48, 40), -1)
+        fill_w = int((bar_x2 - bar_x1) * prog)
+        if fill_w > 0:
+            cv2.rectangle(frame, (bar_x1, bar_y1), (bar_x1 + fill_w, bar_y2), (105, 245, 115), -1)
+        cv2.rectangle(frame, (bar_x1, bar_y1), (bar_x2, bar_y2), (105, 240, 110), 1, cv2.LINE_AA)
 
     @classmethod
     def draw_left_hand_controller(

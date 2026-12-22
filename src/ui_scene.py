@@ -167,7 +167,7 @@ class SceneOverlay:
             border_col = (95, 115, 165)
             txt_col = (210, 220, 235)
 
-        blend_rect(frame, x1, y1, x2, y2, bg_col, 0.94)
+        blend_rect(frame, x1, y1, x2, y2, bg_col, 0.98)
         cv2.rectangle(frame, (x1, y1), (x2, y2), border_col, 2 if is_hovered else 1, cv2.LINE_AA)
 
         # Bekleme (dwell) ilerledikçe buton içinde dolgu katmanı ve alt ilerleme çubuğu göster

@@ -402,7 +402,7 @@ class HomeScreen:
         total_items = 1 + len(self.packages)
         total_pages = max(1, int(math.ceil(total_items / float(self.SLOTS_PER_PAGE))))
         page_str = f"   •   Sayfa {self.page + 1}/{total_pages}" if total_pages > 1 else ""
-        hint = f"SAĞ EL: Paket seçin veya yeni paket oluşturun (1.8 sn bekle veya sabit çimdik){page_str}   •   ÇIKIŞ: Q / ESC"
+        hint = f"SAĞ EL: Paket seçin veya yeni paket oluşturun (1.8 sn bekle / çimdik){page_str}   •   ÇIKIŞ: El Salla / Q / ESC"
         (tw, _), _ = get_text_size(hint, 0.37, 1)
         put_text(frame, hint, ((self.w - tw) // 2, self.h - 14), 0.37, (145, 160, 178), 1)
 

@@ -25,10 +25,12 @@ class StudioRender:
 
     def _expire_status(self):
         """Geçici başarı/uyarı bildirimlerini 3.5 sn sonra varsayılan kullanım ipucuna döndürür."""
+        if self.is_input_locked:
+            return
         if self.status_type in ("SUCCESS", "WARNING") and time.time() - self.status_timer > 3.5:
             prefix = f"{self.package_name} • {self.room.preset['title']} | " if self.package_name else ""
             self.set_status(
-                f"{prefix}SAĞ EL: İmleç/Tut/Taşı | SOL EL: Boyut & 360° Yön | Çıkış: Sol altta 2 sn bekle",
+                f"{prefix}SAĞ EL: İmleç/Tut/Taşı | SOL EL: Boyut & 360° Yön | YUMRUK (2 sn): Kilit | Çıkış: Sol altta 2 sn",
                 "INFO",
             )
 
@@ -104,6 +106,18 @@ class StudioRender:
             show_pip_camera=True,
         )
         UIOverlay.draw_room_summary_badge(display_frame, self.scene_items, self.room, drawer_open=self.drawer.is_open)
+        UIOverlay.draw_fist_lock_overlay(
+            display_frame,
+            is_locked=self.is_input_locked,
+            progress=self.fist_lock_progress,
+            hold_seconds=self.fist_lock_timer.hold_time,
+        )
+        if not self.is_input_locked and self.clone_gesture_progress > 0.0 and self.clone_gesture_target is not None:
+            UIOverlay.draw_clone_gesture_overlay(
+                display_frame,
+                item_name=self.clone_gesture_target.name,
+                progress=self.clone_gesture_progress,
+            )
 
     def _render_camera_feedback(self, display_frame, proc_frame, tracker, hands):
         """Sağ üst köşeye iskelet çizimli canlı kamera önizleme penceresini (PiP) yerleştirir."""
@@ -111,7 +125,14 @@ class StudioRender:
         if tracker is not None and proc_frame is not None:
             pip_view = cv2.resize(proc_frame, (360, 230), interpolation=cv2.INTER_LINEAR)
             tracker.draw_landmarks(pip_view, hands=hands, source_shape=display_frame.shape[:2])
-            UIOverlay.draw_pip_camera(display_frame, pip_view, pos=(w - 195, 52), size=(180, 115), clahe_active=self.clahe_applied)
+            UIOverlay.draw_pip_camera(
+                display_frame,
+                pip_view,
+                pos=(w - 194, 48),
+                size=(176, 108),
+                clahe_active=self.clahe_applied,
+                locked=self.is_input_locked,
+            )
 
     def _render_cursor(self, display_frame):
         """En üst katman olarak sağ el hava faresi imlecini ve bekleme ilerleme halkasını çizer."""
