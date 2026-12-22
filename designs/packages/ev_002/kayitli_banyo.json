@@ -1,0 +1,133 @@
+{
+  "saved_at": "2026-12-22 21:03:35",
+  "package_id": "ev_002",
+  "room_id": "banyo",
+  "room_name": "Banyo (2.8m x 2.5m)",
+  "item_count": 8,
+  "items": [
+    {
+      "name": "Kapı Paspası",
+      "obj_file": "rugDoormat.obj",
+      "pos": [
+        645.9882202148438,
+        490.11175537109375
+      ],
+      "scale": 138.966,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": [
+        175,
+        215,
+        235
+      ]
+    },
+    {
+      "name": "Küvet",
+      "obj_file": "bathtub.obj",
+      "pos": [
+        472.595703125,
+        439.8182678222656
+      ],
+      "scale": 196.09799999999998,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Banyo Lavabosu",
+      "obj_file": "bathroomSink.obj",
+      "pos": [
+        722.5841064453125,
+        371.9991149902344
+      ],
+      "scale": 137.9448,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Banyo Aynası",
+      "obj_file": "bathroomMirror.obj",
+      "pos": [
+        770.6110229492188,
+        371.08697509765625
+      ],
+      "scale": 120.55679999999998,
+      "rotation_y": 125.0,
+      "elevation_px": 159.85397498775868,
+      "is_wall_item": true,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Modern Kare Klozet",
+      "obj_file": "toiletSquare.obj",
+      "pos": [
+        808.655029296875,
+        412.38104248046875
+      ],
+      "scale": 124.42079999999999,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Çekmeceli Yan Sehpa",
+      "obj_file": "sideTableDrawers.obj",
+      "pos": [
+        556.0438842773438,
+        514.4130249023438
+      ],
+      "scale": 116.2512,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Yapraklı Küçük Bitki",
+      "obj_file": "plantSmall3.obj",
+      "pos": [
+        556.0438842773438,
+        533.2150268554688
+      ],
+      "scale": 44.49119999999999,
+      "rotation_y": 215.0,
+      "elevation_px": 78.76428119057978,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Duvar Havluluğu",
+      "obj_file": "uhiBathroomTowel.obj",
+      "pos": [
+        347.9767150878906,
+        454.3428955078125
+      ],
+      "scale": 78.8256,
+      "rotation_y": 215.0,
+      "elevation_px": 159.85397498775868,
+      "is_wall_item": true,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    }
+  ]
+}

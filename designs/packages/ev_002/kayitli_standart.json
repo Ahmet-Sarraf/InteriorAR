@@ -1,0 +1,231 @@
+{
+  "saved_at": "2026-12-22 21:01:20",
+  "package_id": "ev_002",
+  "room_id": "standart",
+  "room_name": "Geniş Salon (6.5m x 5.5m)",
+  "item_count": 14,
+  "items": [
+    {
+      "name": "Dikdörtgen Halı",
+      "obj_file": "rugRectangle.obj",
+      "pos": [
+        644.5006713867188,
+        519.3068237304688
+      ],
+      "scale": 304.5,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": [
+        175,
+        215,
+        235
+      ]
+    },
+    {
+      "name": "Uzun Salon Kanepesi",
+      "obj_file": "loungeSofaLong.obj",
+      "pos": [
+        473.46588134765625,
+        419.3568420410156
+      ],
+      "scale": 194.7,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": [
+        175,
+        215,
+        235
+      ]
+    },
+    {
+      "name": "Mavi Kırlent",
+      "obj_file": "pillowBlue.obj",
+      "pos": [
+        431.46588134765625,
+        440.9692077636719
+      ],
+      "scale": 38.4,
+      "rotation_y": 215.0,
+      "elevation_px": 45.68174383248562,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Kapaklı TV Ünitesi",
+      "obj_file": "cabinetTelevisionDoors.obj",
+      "pos": [
+        847.1015625,
+        420.0504150390625
+      ],
+      "scale": 131.76,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Modern Geniş Ekran TV",
+      "obj_file": "televisionModern.obj",
+      "pos": [
+        847.1015625,
+        405.2939147949219
+      ],
+      "scale": 123.11999999999999,
+      "rotation_y": 125.0,
+      "elevation_px": 48.09755416167411,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Cam Orta Sehpa",
+      "obj_file": "tableCoffeeGlass.obj",
+      "pos": [
+        648.8369140625,
+        501.5069274902344
+      ],
+      "scale": 116.64000000000001,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Kitap Grubu",
+      "obj_file": "books.obj",
+      "pos": [
+        628.8369140625,
+        507.7944641113281
+      ],
+      "scale": 33.800000000000004,
+      "rotation_y": 215.0,
+      "elevation_px": 38.23350982802268,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Seramik Dekor Vazo",
+      "obj_file": "fpVase.obj",
+      "pos": [
+        668.8369140625,
+        505.13433837890625
+      ],
+      "scale": 37.2,
+      "rotation_y": 215.0,
+      "elevation_px": 38.23350982802268,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Dinlenme Koltuğu",
+      "obj_file": "loungeChair.obj",
+      "pos": [
+        482.3541564941406,
+        518.5118408203125
+      ],
+      "scale": 127.5,
+      "rotation_y": 265.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": [
+        50,
+        160,
+        45
+      ]
+    },
+    {
+      "name": "Açık Kitaplık",
+      "obj_file": "bookcaseOpen.obj",
+      "pos": [
+        226.84494018554688,
+        415.03179931640625
+      ],
+      "scale": 157.08,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Yuvarlak Lambader",
+      "obj_file": "lampRoundFloor.obj",
+      "pos": [
+        702.0841674804688,
+        329.1919250488281
+      ],
+      "scale": 144.84,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Büyük Saksı Bitkisi",
+      "obj_file": "pottedPlant.obj",
+      "pos": [
+        343.9233703613281,
+        472.8856506347656
+      ],
+      "scale": 132.6,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Modern Duvar Tablosu",
+      "obj_file": "wallPainting.obj",
+      "pos": [
+        898.478759765625,
+        394.9632263183594
+      ],
+      "scale": 114.4,
+      "rotation_y": 125.0,
+      "elevation_px": 162.03027146736304,
+      "is_wall_item": true,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Duvar Saati",
+      "obj_file": "wallClock.obj",
+      "pos": [
+        790.0728149414062,
+        362.5852966308594
+      ],
+      "scale": 61.2,
+      "rotation_y": 125.0,
+      "elevation_px": 167.8170668769117,
+      "is_wall_item": true,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    }
+  ]
+}

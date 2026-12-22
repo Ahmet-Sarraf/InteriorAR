@@ -1,0 +1,189 @@
+{
+  "saved_at": "2026-12-22 21:01:20",
+  "package_id": "ev_002",
+  "room_id": "mutfak",
+  "room_name": "Mutfak (4.2m x 3.4m)",
+  "item_count": 12,
+  "items": [
+    {
+      "name": "Çekmeceli Mutfak Dolabı",
+      "obj_file": "kitchenCabinetDrawer.obj",
+      "pos": [
+        381.0853271484375,
+        426.515625
+      ],
+      "scale": 125.3037591174558,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Evyeli Mutfak Tezgahı",
+      "obj_file": "kitchenSink.obj",
+      "pos": [
+        514.70947265625,
+        410.94317626953125
+      ],
+      "scale": 104.04532826028743,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Kahve Makinesi",
+      "obj_file": "kitchenCoffeeMachine.obj",
+      "pos": [
+        369.0853271484375,
+        464.8497619628906
+      ],
+      "scale": 50.36840760583445,
+      "rotation_y": 215.0,
+      "elevation_px": 112.01822471692371,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Ekmek Kızartma Makinesi",
+      "obj_file": "toaster.obj",
+      "pos": [
+        399.0853271484375,
+        477.084716796875
+      ],
+      "scale": 41.08481875299438,
+      "rotation_y": 215.0,
+      "elevation_px": 112.01822471692371,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Fırınlı Ocak",
+      "obj_file": "kitchenStove.obj",
+      "pos": [
+        749.6517333984375,
+        371.0302429199219
+      ],
+      "scale": 131.5998100681851,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Geniş Çift Kapılı Buzdolabı",
+      "obj_file": "kitchenFridgeLarge.obj",
+      "pos": [
+        845.1522216796875,
+        378.9566955566406
+      ],
+      "scale": 193.32579978121754,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Modern Davlumbaz",
+      "obj_file": "hoodModern.obj",
+      "pos": [
+        805.2630004882812,
+        368.6448974609375
+      ],
+      "scale": 118.76080420787436,
+      "rotation_y": 125.0,
+      "elevation_px": 150.74986546552685,
+      "is_wall_item": true,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Duvar Saati",
+      "obj_file": "wallClock.obj",
+      "pos": [
+        287.2738342285156,
+        452.8324279785156
+      ],
+      "scale": 65.47892988758478,
+      "rotation_y": 215.0,
+      "elevation_px": 177.35278290061981,
+      "is_wall_item": true,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Yuvarlak Masa",
+      "obj_file": "tableRound.obj",
+      "pos": [
+        637.48388671875,
+        498.831787109375
+      ],
+      "scale": 161.2776659222111,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Seramik Dekor Vazo",
+      "obj_file": "fpVase.obj",
+      "pos": [
+        637.48388671875,
+        515.1415405273438
+      ],
+      "scale": 39.998441334045005,
+      "rotation_y": 215.0,
+      "elevation_px": 69.64711565365559,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Minderli Sandalye",
+      "obj_file": "chairCushion.obj",
+      "pos": [
+        525.2396240234375,
+        495.22320556640625
+      ],
+      "scale": 126.51358851583123,
+      "rotation_y": 305.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Minderli Sandalye",
+      "obj_file": "chairCushion.obj",
+      "pos": [
+        749.7282104492188,
+        451.8961486816406
+      ],
+      "scale": 126.51358851583123,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    }
+  ]
+}

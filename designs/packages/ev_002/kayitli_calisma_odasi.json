@@ -1,0 +1,212 @@
+{
+  "saved_at": "2026-12-22 21:03:50",
+  "package_id": "ev_002",
+  "room_id": "calisma_odasi",
+  "room_name": "Çalışma Odası (3.4m x 3.0m)",
+  "item_count": 13,
+  "items": [
+    {
+      "name": "Yuvarlak Halı",
+      "obj_file": "rugRound.obj",
+      "pos": [
+        643.0581665039062,
+        506.7466125488281
+      ],
+      "scale": 274.4435883245559,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": [
+        175,
+        215,
+        235
+      ]
+    },
+    {
+      "name": "Çalışma Masası",
+      "obj_file": "desk.obj",
+      "pos": [
+        533.5599975585938,
+        421.5308837890625
+      ],
+      "scale": 189.44231027403373,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Monitör Ekran",
+      "obj_file": "computerScreen.obj",
+      "pos": [
+        541.5599975585938,
+        434.5104064941406
+      ],
+      "scale": 79.61042185128983,
+      "rotation_y": 215.0,
+      "elevation_px": 93.40269934263307,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Bilgisayar Klavyesi",
+      "obj_file": "computerKeyboard.obj",
+      "pos": [
+        539.5599975585938,
+        478.2719421386719
+      ],
+      "scale": 62.076525930554304,
+      "rotation_y": 215.0,
+      "elevation_px": 93.40269934263307,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Bilgisayar Faresi",
+      "obj_file": "computerMouse.obj",
+      "pos": [
+        567.5599975585938,
+        476.50244140625
+      ],
+      "scale": 35.17669802731411,
+      "rotation_y": 215.0,
+      "elevation_px": 93.40269934263307,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Kare Masa Lambası",
+      "obj_file": "lampSquareTable.obj",
+      "pos": [
+        479.55999755859375,
+        423.5021667480469
+      ],
+      "scale": 70.08113059002052,
+      "rotation_y": 215.0,
+      "elevation_px": 93.40269934263307,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Çalışma Koltuğu",
+      "obj_file": "chairDesk.obj",
+      "pos": [
+        608.5975341796875,
+        418.8213195800781
+      ],
+      "scale": 166.24529268945818,
+      "rotation_y": 35.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": [
+        50,
+        50,
+        50
+      ]
+    },
+    {
+      "name": "Açık Kitaplık",
+      "obj_file": "bookcaseOpen.obj",
+      "pos": [
+        775.7420043945312,
+        355.4217224121094
+      ],
+      "scale": 192.8728551280907,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Büyük Saksı Bitkisi",
+      "obj_file": "pottedPlant.obj",
+      "pos": [
+        376.1372375488281,
+        422.7497253417969
+      ],
+      "scale": 152.19639471570113,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Çöp Kovası",
+      "obj_file": "trashcan.obj",
+      "pos": [
+        637.6258544921875,
+        398.3399658203125
+      ],
+      "scale": 82.71424814781753,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Yan Sehpa",
+      "obj_file": "sideTable.obj",
+      "pos": [
+        548.166748046875,
+        518.4346923828125
+      ],
+      "scale": 114.67821369276085,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Kitap Grubu",
+      "obj_file": "books.obj",
+      "pos": [
+        548.166748046875,
+        543.03857421875
+      ],
+      "scale": 45.30497331072034,
+      "rotation_y": 215.0,
+      "elevation_px": 77.69852758276915,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Duvar Saati",
+      "obj_file": "wallClock.obj",
+      "pos": [
+        818.2584228515625,
+        403.4330139160156
+      ],
+      "scale": 75.90761153262518,
+      "rotation_y": 125.0,
+      "elevation_px": 192.46150973269997,
+      "is_wall_item": true,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    }
+  ]
+}

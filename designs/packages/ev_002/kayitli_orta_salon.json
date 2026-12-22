@@ -1,0 +1,201 @@
+{
+  "saved_at": "2026-12-22 21:03:20",
+  "package_id": "ev_002",
+  "room_id": "orta_salon",
+  "room_name": "Orta Salon (4.8m x 4.2m)",
+  "item_count": 12,
+  "items": [
+    {
+      "name": "Oval Kenarlı Halı",
+      "obj_file": "rugRounded.obj",
+      "pos": [
+        647.09765625,
+        515.3372802734375
+      ],
+      "scale": 305.55438976804686,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": [
+        175,
+        215,
+        235
+      ]
+    },
+    {
+      "name": "Üçlü Kanepe",
+      "obj_file": "loungeSofa.obj",
+      "pos": [
+        508.1856384277344,
+        426.42218017578125
+      ],
+      "scale": 180.74087787618842,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": [
+        220,
+        110,
+        40
+      ]
+    },
+    {
+      "name": "Kırlent Yastık",
+      "obj_file": "pillow.obj",
+      "pos": [
+        478.1856384277344,
+        438.8326110839844
+      ],
+      "scale": 39.55838081818464,
+      "rotation_y": 215.0,
+      "elevation_px": 42.40656642628972,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "TV Ünitesi",
+      "obj_file": "cabinetTelevision.obj",
+      "pos": [
+        815.41552734375,
+        426.4932861328125
+      ],
+      "scale": 130.13343207085566,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Modern Geniş Ekran TV",
+      "obj_file": "televisionModern.obj",
+      "pos": [
+        815.41552734375,
+        410.7626953125
+      ],
+      "scale": 125.22273652101205,
+      "rotation_y": 125.0,
+      "elevation_px": 47.50379323977322,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Kare Orta Sehpa",
+      "obj_file": "tableCoffeeSquare.obj",
+      "pos": [
+        654.3981323242188,
+        489.7113342285156
+      ],
+      "scale": 103.12460654671581,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Masa Çiçeği",
+      "obj_file": "plantSmall2.obj",
+      "pos": [
+        654.3981323242188,
+        498.8922119140625
+      ],
+      "scale": 40.19495246353474,
+      "rotation_y": 215.0,
+      "elevation_px": 55.85960405351111,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Konfor Dinlenme Koltuğu",
+      "obj_file": "loungeChairRelax.obj",
+      "pos": [
+        514.369873046875,
+        505.8416442871094
+      ],
+      "scale": 130.72453431296648,
+      "rotation_y": 260.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": [
+        175,
+        215,
+        235
+      ]
+    },
+    {
+      "name": "Yan Sehpa",
+      "obj_file": "sideTable.obj",
+      "pos": [
+        322.427978515625,
+        460.5721740722656
+      ],
+      "scale": 110.49064987148122,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Yuvarlak Abajur",
+      "obj_file": "lampRoundTable.obj",
+      "pos": [
+        322.427978515625,
+        468.0837097167969
+      ],
+      "scale": 63.83904214796693,
+      "rotation_y": 215.0,
+      "elevation_px": 74.86130565024055,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Büyük Saksı Bitkisi",
+      "obj_file": "pottedPlant.obj",
+      "pos": [
+        698.2020874023438,
+        352.3318786621094
+      ],
+      "scale": 135.95351568548514,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Modern Duvar Tablosu",
+      "obj_file": "wallPainting.obj",
+      "pos": [
+        865.6065673828125,
+        400.82666015625
+      ],
+      "scale": 115.85603945371776,
+      "rotation_y": 125.0,
+      "elevation_px": 165.71228826748518,
+      "is_wall_item": true,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    }
+  ]
+}

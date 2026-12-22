@@ -1,0 +1,197 @@
+{
+  "saved_at": "2026-12-22 21:01:20",
+  "package_id": "ev_002",
+  "room_id": "yatak_odasi",
+  "room_name": "Yatak Odası (4.0m x 3.6m)",
+  "item_count": 12,
+  "items": [
+    {
+      "name": "Dikdörtgen Halı",
+      "obj_file": "rugRectangle.obj",
+      "pos": [
+        602.860107421875,
+        481.2373352050781
+      ],
+      "scale": 322.1183949797673,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": [
+        175,
+        215,
+        235
+      ]
+    },
+    {
+      "name": "Çift Kişilik Yatak",
+      "obj_file": "bedDouble.obj",
+      "pos": [
+        698.92822265625,
+        426.1352233886719
+      ],
+      "scale": 215.7514308295397,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Çekmeceli Komodin",
+      "obj_file": "cabinetBedDrawer.obj",
+      "pos": [
+        697.6730346679688,
+        370.70623779296875
+      ],
+      "scale": 84.86725863050074,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Çekmeceli Komodin",
+      "obj_file": "cabinetBedDrawer.obj",
+      "pos": [
+        867.7097778320312,
+        437.641357421875
+      ],
+      "scale": 84.86725863050074,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Yuvarlak Abajur",
+      "obj_file": "lampRoundTable.obj",
+      "pos": [
+        697.6730346679688,
+        379.01495361328125
+      ],
+      "scale": 66.68680589276681,
+      "rotation_y": 125.0,
+      "elevation_px": 79.10649492300242,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Yuvarlak Abajur",
+      "obj_file": "lampRoundTable.obj",
+      "pos": [
+        867.7097778320312,
+        445.9500732421875
+      ],
+      "scale": 66.68680589276681,
+      "rotation_y": 125.0,
+      "elevation_px": 79.10649492300242,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Alçak Minderli Bank",
+      "obj_file": "benchCushionLow.obj",
+      "pos": [
+        510.4609680175781,
+        471.79888916015625
+      ],
+      "scale": 110.44059256449164,
+      "rotation_y": 125.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": [
+        175,
+        215,
+        235
+      ]
+    },
+    {
+      "name": "Kapaklı Gardırop",
+      "obj_file": "bookcaseClosedDoors.obj",
+      "pos": [
+        317.06964111328125,
+        399.1757507324219
+      ],
+      "scale": 185.8781557916034,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Çekmeceli Yan Sehpa",
+      "obj_file": "sideTableDrawers.obj",
+      "pos": [
+        512.7459716796875,
+        520.2261352539062
+      ],
+      "scale": 122.20885242792107,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Küçük Sukulent",
+      "obj_file": "plantSmall1.obj",
+      "pos": [
+        512.7459716796875,
+        539.8466796875
+      ],
+      "scale": 47.07303945371775,
+      "rotation_y": 215.0,
+      "elevation_px": 82.800800478712,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Büyük Saksı Bitkisi",
+      "obj_file": "pottedPlant.obj",
+      "pos": [
+        410.7239685058594,
+        453.1791687011719
+      ],
+      "scale": 143.8342872196931,
+      "rotation_y": 215.0,
+      "elevation_px": 0.0,
+      "is_wall_item": false,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    },
+    {
+      "name": "Modern Duvar Tablosu",
+      "obj_file": "wallPainting.obj",
+      "pos": [
+        835.0433959960938,
+        392.6720886230469
+      ],
+      "scale": 120.29776749283425,
+      "rotation_y": 125.0,
+      "elevation_px": 167.4564014885957,
+      "is_wall_item": true,
+      "is_locked": false,
+      "auto_wall_mounted": false,
+      "custom_color": null
+    }
+  ]
+}

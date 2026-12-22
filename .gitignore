@@ -26,4 +26,6 @@ scratch/
 # Generated snapshots, BOM exports, and local user house packages
 snapshots/
 exports/
-designs/packages/
+designs/packages/*
+!designs/packages/ev_002/
+!designs/packages/ev_002/**
