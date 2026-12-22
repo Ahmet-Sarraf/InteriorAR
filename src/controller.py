@@ -9,7 +9,7 @@ import time
 from src.cursor import AirCursor
 from src.drawer import FurnitureDrawer
 from src.furniture import FurnitureItem
-from src.gesture import DwellTimer
+from src.gesture import DwellTimer, FistLockTimer
 from src.left_hand_control import LeftHandControl
 from src.pointer_click import PointerClick
 from src.pointer_input import PointerInput
@@ -96,6 +96,20 @@ class StudioController(
         self.toolbar_dwell_timer = DwellTimer(target_time=0.85, max_drift_px=30)
         self.trash_dwell_timer = DwellTimer(target_time=0.85, max_drift_px=45)
         self.exit_dwell_timer = DwellTimer(target_time=2.0, max_drift_px=55)
+        self.fist_lock_timer = FistLockTimer(hold_time=2.0)
+        self.clone_gesture_timer = FistLockTimer(hold_time=0.80, release_grace=0.18, rearm_release_time=0.25)
+
+        # Yumruk ile genel el takibi kilidi durumu (kayıtlı/yüklenen odalar otomatik kilitli açılır)
+        self.is_input_locked = bool(self.loaded_from_save)
+        self.fist_lock_progress = 0.0
+        self.fist_hold_active = False
+        self._fist_lock_updated_this_frame = False
+        self._unlock_guard_until = 0.0
+
+        # İki parmak (V) jestiyle hızlı klonlama durumu
+        self.clone_gesture_progress = 0.0
+        self.clone_gesture_active = False
+        self.clone_gesture_target = None
 
         # İmleç ve tutma durumu
         self.held_item = None
@@ -124,7 +138,7 @@ class StudioController(
         self.cursor_state = "DEFAULT"
         self.dwell_progress = 0.0
         self.cursor_pos = None
-        self.current_mode = "3B STÜDYO"
+        self.current_mode = "EL KONTROLÜ KİLİTLİ" if self.is_input_locked else "3B STÜDYO"
         self.clahe_applied = False
 
     def _init_overlay_state(self):
@@ -145,8 +159,11 @@ class StudioController(
         room_name = self.room.current_size["name"]
         prefix = f"{self.package_name} • " if self.package_name else ""
         if self.loaded_from_save:
-            self.status_message = f"{prefix}ODA: {room_name} ({len(self.scene_items)} kayıtlı eşya yüklendi) | Alttan 2 sn bekleyip çıkabilirsiniz"
-            self.status_type = "SUCCESS"
+            self.status_message = (
+                f"{prefix}KİLİTLİ AÇILDI: {room_name} ({len(self.scene_items)} kayıtlı eşya) "
+                "| Kilidi açmak için 2 sn yumruk yapın"
+            )
+            self.status_type = "WARNING"
         else:
             self.status_message = f"{prefix}ODA: {room_name} | SAĞ EL: Tut-Taşı | SOL EL: Boyut & 360° Yön | Çıkış: Sol altta 2 sn bekle"
             self.status_type = "INFO"
@@ -224,6 +241,103 @@ class StudioController(
         self.toolbar_dwell_timer.reset()
         self.trash_dwell_timer.reset()
         self.exit_dwell_timer.reset()
+        self.clone_gesture_timer.reset()
+        self.clone_gesture_progress = 0.0
+        self.clone_gesture_active = False
+        self.clone_gesture_target = None
+
+    def process_fist_lock(self, right_hand, left_hand, tracker, frame_h=720, now=None):
+        """
+        2 saniye kapalı yumruk tutarak el takibi kilidini açıp kapatır.
+        Kilitliyken tüm el hareketleri yoksayılır; yalnızca tekrar 2 sn yumruk tutulduğunda kilit açılır.
+        """
+        now_t = time.time() if now is None else float(now)
+        is_fist_fn = getattr(tracker, "is_fist", None) if tracker is not None else None
+        right_fist = bool(right_hand is not None and is_fist_fn is not None and is_fist_fn(right_hand))
+        left_fist = bool(left_hand is not None and is_fist_fn is not None and is_fist_fn(left_hand))
+
+        if self.is_input_locked:
+            # Kilitliyken kullanıcı hangi elini gösterirse göstersin 2 sn yumrukla kilidi açabilsin
+            is_fist_now = right_fist or left_fist
+        else:
+            # Açıkken sağ el yumruğu her zaman kabul edilir; sol el yumruğu ise alt dinlenme bölgesi
+            # dışında ve sağ el aktif sürükleme yapmıyorken kilit başlatabilir
+            left_allowed = False
+            if left_fist and self.held_item is None and not self.was_pinching_prev:
+                palm_pt = tracker.get_stable_palm_anchor(left_hand) if hasattr(tracker, "get_stable_palm_anchor") else None
+                palm_y = float(palm_pt[1]) if palm_pt is not None else float(left_hand[9][1])
+                left_allowed = palm_y <= (float(frame_h) * 0.78)
+            is_fist_now = right_fist or left_allowed
+
+        prog, toggled, holding = self.fist_lock_timer.update(is_fist_now, now=now_t)
+        self.fist_lock_progress = prog
+        self.fist_hold_active = holding
+        self._fist_lock_updated_this_frame = True
+
+        if toggled:
+            if not self.is_input_locked:
+                self._engage_input_lock()
+            else:
+                self._release_input_lock(now_t)
+        return self.is_input_locked
+
+    def _engage_input_lock(self):
+        """El kontrolü kilidini etkinleştirir; tutulan eşyayı bulunduğu yere sabitleyip tüm etkileşimleri durdurur."""
+        if self.is_scaling_mode:
+            self.finish_left_hand_scaling()
+        if self.held_item is not None:
+            self.release_held_item(allow_trash=False)
+
+        self.is_input_locked = True
+        self.fist_lock_progress = 0.0
+        self.menu_open = False
+        self._reset_pointer_frame()
+        self._reset_all_dwell_timers()
+        self.hovered_toolbar_btn = None
+        self.was_pinching_prev = False
+        self._right_pinch_streak = 0
+        self._right_release_streak = 0
+        self._prev_right_palm = None
+        self._prev_pinch_dist = None
+        self._pointing_vec = None
+        self._palm_speed_ema = 0.0
+        self.was_left_pinching_prev = False
+        self.left_pinch_streak = 0
+        self.left_ctrl_pt = None
+        self.left_drive_pt = None
+        self._left_pointing_vec = None
+        self._left_prev_pinch_dist = None
+        self._left_pinch_candidate = None
+        self.drawer.update_gesture(None, {})
+        self.drawer.update_scroll(None)
+        self.current_mode = "EL KONTROLÜ KİLİTLİ"
+        self.set_status("EL KONTROLÜ KİLİTLENDİ: El hareketleri yoksayılıyor (Açmak için 2 sn yumruk yapın).", "WARNING")
+
+    def _release_input_lock(self, now_t):
+        """El kontrolü kilidini açar ve yumruğu açarken yanlış tıklama/çekmece tetiklenmesini kısa süre korur."""
+        self.is_input_locked = False
+        self.fist_lock_progress = 0.0
+        self._unlock_guard_until = now_t + 0.45
+        self._drawer_gesture_lock_until = max(self._drawer_gesture_lock_until, now_t + 0.55)
+        self.left_rearm_until = max(self.left_rearm_until, now_t + 0.45)
+        self.was_pinching_prev = False
+        self._right_pinch_streak = 0
+        self._right_release_streak = 0
+        self._prev_right_palm = None
+        self._prev_pinch_dist = None
+        self._pointing_vec = None
+        self._palm_speed_ema = 0.0
+        self.was_left_pinching_prev = False
+        self.left_pinch_streak = 0
+        self.left_ctrl_pt = None
+        self.left_drive_pt = None
+        self._left_pointing_vec = None
+        self._left_prev_pinch_dist = None
+        self._left_pinch_candidate = None
+        self._reset_all_dwell_timers()
+        self.drawer.update_gesture(None, {})
+        self.current_mode = "3B STÜDYO AKTİF"
+        self.set_status("KİLİT AÇILDI: El kontrolü tekrar aktif.", "SUCCESS")
 
     def trigger_toolbar_action(self, action_id, current_bg_canvas):
         """Üst araç çubuğundan tetiklenen eylem kimliğini ilgili geçmiş, sahne veya dosya metoduna yönlendirir."""
@@ -231,5 +345,5 @@ class StudioController(
             self._action_step_history(action_id)
         elif action_id == "snapshot":
             self._action_snapshot(current_bg_canvas)
-        elif action_id in ("delete_item", "clear_room", "save", "load"):
+        elif action_id in ("delete_item", "clone_item", "clear_room", "save", "load"):
             getattr(self, f"_action_{action_id}")()

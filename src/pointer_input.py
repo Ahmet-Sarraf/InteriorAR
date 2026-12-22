@@ -18,6 +18,36 @@ class PointerInput:
         """Tek karede sağ el imlecini okur; çekmece jesti, bekleme tetikleri, tıklama ve sahne etkileşimini sırayla işler."""
         self._reset_pointer_frame()
         now = time.time()
+        if not self._fist_lock_updated_this_frame:
+            self.process_fist_lock(right_hand, left_hand, tracker, frame_h=h, now=now)
+        self._fist_lock_updated_this_frame = False
+
+        # Kilit etkinse veya 2 sn yumruk sayacı sürüyorsa sağ el etkileşimlerini tamamen dondur
+        if self.is_input_locked or self.fist_hold_active:
+            self.hovered_toolbar_btn = None
+            self.was_pinching_prev = False
+            self._right_pinch_streak = 0
+            self._right_release_streak = 0
+            self._prev_right_palm = None
+            self._prev_pinch_dist = None
+            self._pointing_vec = None
+            self._palm_speed_ema = 0.0
+            self._reset_all_dwell_timers()
+            self.drawer.update_gesture(None, {})
+            self.drawer.update_scroll(None)
+            if self.is_input_locked:
+                if self.fist_lock_progress > 0.0:
+                    rem = max(0.0, self.fist_lock_timer.hold_time * (1.0 - self.fist_lock_progress))
+                    self.current_mode = f"KİLİT AÇILIYOR ({rem:.1f} sn)"
+                else:
+                    self.current_mode = "EL KONTROLÜ KİLİTLİ"
+            elif self.fist_lock_progress > 0.0:
+                rem = max(0.0, self.fist_lock_timer.hold_time * (1.0 - self.fist_lock_progress))
+                self.current_mode = f"KİLİTLENİYOR ({rem:.1f} sn)"
+            else:
+                self.current_mode = "KİLİT AÇILDI (Yumruğu Bırakın)"
+            return
+
         if right_hand is None or tracker is None:
             # Sürükleme sırasında kısa süreli (<0.28sn) kamera/takip kaybında eşyayı düşürme
             if not (
@@ -43,6 +73,12 @@ class PointerInput:
         fingers, is_pinching, pinch_clicked, pinch_released = self._read_pointer(right_hand, tracker, w=w, h=h)
         scaling = self._prepare_pointer_drag(pinch_clicked)
 
+        # İki parmak (V) klonlama jesti aktifse çekmece ve palet beklemelerini bekletip hedefi klonla
+        if self._update_peace_clone_gesture(right_hand, left_hand, tracker, is_pinching, now):
+            self.drawer.update_gesture(None, {})
+            self.item_dwell_timer.reset()
+            return
+
         # Çekmece jestini tıklamadan önce işle ki açma/kapatma hareketi sırasında sahnedeki eşya tutulmasın
         if self.held_item is None and (left_hand is None or self.drawer.is_open):
             drawer_evt = self.drawer.update_gesture(right_hand, fingers, is_pinching=is_pinching, now=now)
@@ -62,7 +98,7 @@ class PointerInput:
         self._update_drawer_dwell(is_pinching)
         self._update_exit_room_dwell(hovered_menu_btn, is_pinching)
 
-        if pinch_clicked and not scaling and now >= self._drawer_gesture_lock_until:
+        if pinch_clicked and not scaling and now >= self._drawer_gesture_lock_until and now >= self._unlock_guard_until:
             self._handle_primary_click(base_bg, w, h)
         self._update_scene_pointer(is_pinching, hovered_menu_btn, w, h)
 
@@ -75,6 +111,70 @@ class PointerInput:
         self.hovered_scene_item = None
         self.exit_hovered = False
         self.exit_dwell_progress = 0.0
+
+    def _update_peace_clone_gesture(self, right_hand, left_hand, tracker, is_pinching, now):
+        """
+        İşaret + orta parmak açık (V / zafer işareti) 0.80 sn tutulduğunda hedef mobilyayı
+        mevcut boyutu, yönü ve rengiyle klonlayıp ele alır.
+        """
+        can_clone = (
+            not self.drawer.is_open
+            and self.held_item is None
+            and not self.is_scaling_mode
+            and not is_pinching
+            and not self.menu_open
+            and now >= self._unlock_guard_until
+            and now >= self._drawer_gesture_lock_until
+            and bool(self.scene_items)
+        )
+        is_peace_fn = getattr(tracker, "is_peace_sign", None) if tracker is not None else None
+        is_peace = bool(
+            can_clone
+            and is_peace_fn is not None
+            and (
+                (right_hand is not None and is_peace_fn(right_hand))
+                or (left_hand is not None and is_peace_fn(left_hand))
+            )
+        )
+
+        if is_peace:
+            if self.clone_gesture_target is None or self.clone_gesture_target not in self.scene_items:
+                hit = self._find_hit_item(self.cursor_pos) if self.cursor_pos is not None else None
+                if hit is not None:
+                    self.clone_gesture_target = hit
+                elif self.active_menu_item is not None and self.active_menu_item in self.scene_items:
+                    self.clone_gesture_target = self.active_menu_item
+                else:
+                    self.clone_gesture_target = self.scene_items[-1]
+            if self.clone_gesture_target is None:
+                is_peace = False
+
+        prog, trig, holding = self.clone_gesture_timer.update(is_peace, now=now)
+        self.clone_gesture_progress = prog
+        self.clone_gesture_active = holding
+        if not holding:
+            self.clone_gesture_target = None
+            return False
+
+        target_item = self.clone_gesture_target
+        if trig and target_item is not None and target_item in self.scene_items:
+            self.clone_gesture_target = None
+            self.clone_gesture_progress = 0.0
+            self.clone_and_hold(
+                target_item,
+                offset=(48, 22),
+                cursor_pt=self.cursor_pos,
+                msg_suffix="İstediğiniz yere götürüp çimdikle bırakın.",
+            )
+            return True
+
+        if prog > 0.0 and target_item is not None:
+            self.hovered_scene_item = target_item
+            self.cursor_state = "DWELL"
+            self.dwell_progress = prog
+            self.current_mode = f"KLONLANIYOR: {target_item.name} (%{int(prog * 100)})"
+            return True
+        return False
 
     def _read_pointer(self, right_hand, tracker, w=1280, h=720):
         """
@@ -112,14 +212,15 @@ class PointerInput:
         pinch_ratio = pinch_dist / safe_psz
         pinch_closing = (
             self._prev_pinch_dist is not None
-            and (pinch_dist - self._prev_pinch_dist) < -2.0
-            and pinch_ratio < 0.48
+            and (pinch_dist - self._prev_pinch_dist) < -2.5
+            and pinch_ratio < 0.36
+            and palm_speed < 12.0
         )
         in_pinch = raw_pinching or self.was_pinching_prev or pinch_closing
         if self._pointing_vec is None:
             self._pointing_vec = curr_off
         elif not in_pinch:
-            alpha_off = 0.45 if self._post_pinch_blend_frames > 0 else 0.88
+            alpha_off = 0.60 if self._post_pinch_blend_frames > 0 else 0.94
             if self._post_pinch_blend_frames > 0:
                 self._post_pinch_blend_frames -= 1
             self._pointing_vec = (
@@ -127,7 +228,7 @@ class PointerInput:
                 (1.0 - alpha_off) * self._pointing_vec[1] + alpha_off * curr_off[1],
             )
         else:
-            self._post_pinch_blend_frames = 5
+            self._post_pinch_blend_frames = 3
 
         raw_cx = kx + self._pointing_vec[0]
         raw_cy = ky + self._pointing_vec[1]

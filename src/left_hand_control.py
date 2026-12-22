@@ -15,7 +15,7 @@ class LeftHandControl:
     def process_left_hand(self, left_hand, tracker, frame_h=720, frame_w=1280):
         """Sol elin konum ve çimdik durumunu işler; hedef mobilyayı kilitler ve dönüşümü günceller."""
         now_t = time.time()
-        if self.drawer.is_open or tracker is None:
+        if self.is_input_locked or self.fist_hold_active or self.drawer.is_open or tracker is None:
             if self.is_scaling_mode:
                 self.finish_left_hand_scaling()
             self.was_left_pinching_prev = False
@@ -27,7 +27,7 @@ class LeftHandControl:
             self._left_pinch_candidate = None
             self.left_ctrl_pt = None
             self.left_drive_pt = None
-            self.target_scale_item = self.active_menu_item
+            self.target_scale_item = None if self.is_input_locked else self.active_menu_item
             return
         if left_hand is None:
             self._handle_missing_left_hand(now_t)
@@ -160,36 +160,36 @@ class LeftHandControl:
 
         pinch_closing = (
             self._left_prev_pinch_dist is not None
-            and (pinch_dist - self._left_prev_pinch_dist) < -2.0
-            and (pinch_dist / safe_psz) < 0.48
+            and (pinch_dist - self._left_prev_pinch_dist) < -2.5
+            and (pinch_dist / safe_psz) < 0.36
         )
         in_pinch = left_pinch or self.was_left_pinching_prev or self.is_scaling_mode or pinch_closing
         if self._left_pointing_vec is None:
             self._left_pointing_vec = curr_off
         elif not in_pinch:
             self._left_pointing_vec = (
-                0.25 * self._left_pointing_vec[0] + 0.75 * curr_off[0],
-                0.25 * self._left_pointing_vec[1] + 0.75 * curr_off[1],
+                0.10 * self._left_pointing_vec[0] + 0.90 * curr_off[0],
+                0.10 * self._left_pointing_vec[1] + 0.90 * curr_off[1],
             )
         self._left_prev_pinch_dist = pinch_dist
 
         raw_lx = kx + self._left_pointing_vec[0]
         raw_ly = ky + self._left_pointing_vec[1]
         if not isinstance(tracker, type):
-            x_min, x_max = frame_w * 0.12, frame_w * 0.84
-            y_min, y_max = frame_h * 0.10, frame_h * 0.84
+            x_min, x_max = frame_w * 0.14, frame_w * 0.76
+            y_min, y_max = frame_h * 0.12, frame_h * 0.82
             raw_lx = max(0.0, min(float(frame_w - 1), (raw_lx - x_min) / max(1.0, (x_max - x_min)) * frame_w))
             raw_ly = max(0.0, min(float(frame_h - 1), (raw_ly - y_min) / max(1.0, (y_max - y_min)) * frame_h))
 
         palm_raw = tracker.get_stable_palm_anchor(left_hand) or (float(lx_raw), float(ly_raw))
 
         if not hasattr(self, "_left_vis_fx") or self._left_vis_fx is None:
-            self._left_vis_fx = _OneEuroAxis(min_cutoff=1.20, beta=0.022)
-            self._left_vis_fy = _OneEuroAxis(min_cutoff=1.20, beta=0.022)
+            self._left_vis_fx = _OneEuroAxis(min_cutoff=2.4, beta=0.045, d_cutoff=2.5)
+            self._left_vis_fy = _OneEuroAxis(min_cutoff=2.4, beta=0.045, d_cutoff=2.5)
         now_f = time.time()
         if self.left_ctrl_pt is None:
-            self._left_vis_fx = _OneEuroAxis(min_cutoff=1.20, beta=0.022)
-            self._left_vis_fy = _OneEuroAxis(min_cutoff=1.20, beta=0.022)
+            self._left_vis_fx = _OneEuroAxis(min_cutoff=2.4, beta=0.045, d_cutoff=2.5)
+            self._left_vis_fy = _OneEuroAxis(min_cutoff=2.4, beta=0.045, d_cutoff=2.5)
         self.left_ctrl_pt = (
             self._left_vis_fx.filter(raw_lx, now_f),
             self._left_vis_fy.filter(raw_ly, now_f),

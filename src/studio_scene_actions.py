@@ -35,6 +35,21 @@ class StudioSceneActions:
         else:
             self.set_status("SİL: Silinecek seçili bir eşya yok.", "WARNING")
 
+    def _action_clone_item(self):
+        """Seçili veya en son etkileşime girilen mobilyayı boyutu ve yönüyle klonlayıp ele alır."""
+        target = self.held_item if self.held_item is not None else self.active_menu_item
+        if (target is None or target not in self.scene_items) and self.scene_items:
+            target = self.scene_items[-1]
+        if target is not None and target in self.scene_items:
+            self.clone_and_hold(
+                target,
+                offset=(55, 22),
+                cursor_pt=None,
+                msg_suffix="İstediğiniz yere götürüp çimdikle bırakın.",
+            )
+        else:
+            self.set_status("KOPYALA: Klonlanacak bir mobilya yok.", "WARNING")
+
     def _action_clear_room(self):
         """Sahnedeki tüm eşyaları temizler ve işlemi geri al yığınına kaydeder."""
         if self.scene_items:
@@ -76,14 +91,17 @@ class StudioSceneActions:
         self.dropped_cooldowns.clear()
 
     def clone_and_hold(self, source_item, offset=(45, 25), cursor_pt=None, msg_suffix="Bırakmak için çimdik yapın."):
-        """Seçili mobilyanın bağımsız bir kopyasını oluşturur ve yerleştirilmek üzere hemen ele alır."""
+        """Seçili mobilyanın boyutu, yönü, rengi ve duvar durumunu koruyarak bağımsız kopyasını üretip ele alır."""
         if source_item is None or source_item not in self.scene_items:
             return
         self.push_undo()
         cloned = source_item.clone(offset=offset)
-        if cursor_pt is not None:
-            cloned.pos[0] = float(cursor_pt[0])
-            cloned.pos[1] = float(cursor_pt[1])
+        # Oda sınırları dışına taşmaması için başlangıç konumunu duvar açısını bozmadan oda içine kırp
+        if not cloned.is_wall_item and self.room is not None:
+            g_off = cloned.get_ground_offset_y(pitch_deg=16.0)
+            cx, cy = self.room.clamp_position(cloned.pos[0], cloned.pos[1], ground_offset_y=g_off)
+            cloned.pos[0], cloned.pos[1] = cx, cy
+
         self.scene_items.append(cloned)
         self.held_item = cloned
         self.active_menu_item = cloned
@@ -94,10 +112,19 @@ class StudioSceneActions:
         self._prev_drag_cursor = cursor_pt
         self._carried_surface_items = []
         self._last_valid_hold_pos = (float(cloned.pos[0]), float(cloned.pos[1]))
-        self.offset_x = 0.0
-        self.offset_y = 0.0
+
+        # Araç çubuğu gibi üst kenardan klonlandıysa eşyayı duvara zıplatmadan doğal ofsetle takip ettir
+        if cursor_pt is not None and cursor_pt[1] >= 145:
+            self.offset_x = float(cloned.pos[0]) - float(cursor_pt[0])
+            self.offset_y = cloned.get_visual_anchor_y() - float(cursor_pt[1])
+        else:
+            self.offset_x = 0.0
+            self.offset_y = 0.0
+
         self.menu_open = False
-        self.set_status(f"KOPYALANDI: {cloned.name} çoğaltıldı - {msg_suffix}", "HOLDING")
+        pct = int(round((float(cloned.scale) / 135.0) * 100.0))
+        deg = int(round(float(cloned.rotation_y))) % 360
+        self.set_status(f"KLONLANDI: {cloned.name} (Boyut: %{pct}, Yön: {deg}°) - {msg_suffix}", "HOLDING")
 
     def release_held_item(self, allow_trash=True, cursor_pt=None):
         """Tutulan mobilyayı odaya sabitler veya çöp kutusu üzerindeyse sahneden siler."""

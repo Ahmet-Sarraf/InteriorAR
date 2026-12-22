@@ -23,7 +23,7 @@ class ToolbarOverlay:
         Dönüş: (buton_listesi, üzerindeki_buton_veya_None).
         """
         _, fw = frame.shape[:2]
-        y1, y2 = 98, 130
+        y1, y2 = 84, 114
         start_x = 18
         max_right = (fw - 208) if show_pip_camera else (fw - 18)
 
@@ -41,6 +41,7 @@ class ToolbarOverlay:
         """Araç çubuğundaki düğme tanımlarını (kimlik, etiket, vurgu rengi) döner."""
         return [
             {"id": "delete_item", "label": "SİL",      "active": False, "accent": (70, 70, 255)},
+            {"id": "clone_item",  "label": "KOPYALA",  "active": False, "accent": (110, 235, 95)},
             {"id": "clear_room",  "label": "BOŞ ODA",  "active": False, "accent": (140, 150, 255)},
             {"id": "undo",        "label": "GERİ AL",  "active": False, "accent": (0, 230, 255) if can_undo else (90, 95, 105)},
             {"id": "redo",        "label": "İLERİ AL", "active": False, "accent": (0, 230, 255) if can_redo else (90, 95, 105)},
@@ -119,4 +120,4 @@ class ToolbarOverlay:
             thickness = 2 if b["hovered"] else 1
             cv2.rectangle(frame, (x1, y1), (x2, y2), border_col, thickness, cv2.LINE_AA)
             txt_col = (255, 255, 255) if (b["active"] or b["hovered"]) else (205, 210, 220)
-            put_text(frame, b["label"], (x1 + pad_x, y1 + 21), font_scale, txt_col, 1)
+            put_text(frame, b["label"], (x1 + pad_x, y1 + 20), font_scale, txt_col, 1)
