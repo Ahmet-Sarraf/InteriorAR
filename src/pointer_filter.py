@@ -14,8 +14,8 @@ from src.ui import UIOverlay
 
 
 # Canlı kamerada sağ elin kolu zorlamadan erişebildiği ergonomik pencere (normalize 0..1)
-ERGONOMIC_X_RANGE = (0.16, 0.88)
-ERGONOMIC_Y_RANGE = (0.10, 0.84)
+ERGONOMIC_X_RANGE = (0.24, 0.86)
+ERGONOMIC_Y_RANGE = (0.12, 0.82)
 
 
 def map_ergonomic_screen_point(raw_cx, raw_cy, w, h):
@@ -134,19 +134,20 @@ class MenuPointerTracker:
         ky = 0.5 * (float(right_hand[5][1]) + float(right_hand[9][1]))
         curr_off = (ix - kx, iy - ky)
 
-        # Parmaklar çimdik için kapanırken ofset vektörünü dondurarak işaret ucunun aşağı kaymasını engelle
+        # Parmaklar gerçekten çimdik için kapanırken (el yavaşken) ofseti dondur; sola geçişte donmayı önle
         pinch_closing = (
             self._prev_pinch_dist is not None
-            and (pinch_dist - self._prev_pinch_dist) < -2.0
-            and (pinch_dist / safe_psz) < 0.48
+            and (pinch_dist - self._prev_pinch_dist) < -2.5
+            and (pinch_dist / safe_psz) < 0.36
+            and palm_speed < 12.0
         )
         in_pinch = raw_pinching or self.was_pinching_prev or pinch_closing
         if self._pointing_vec is None:
             self._pointing_vec = curr_off
         elif not in_pinch:
             self._pointing_vec = (
-                0.15 * self._pointing_vec[0] + 0.85 * curr_off[0],
-                0.15 * self._pointing_vec[1] + 0.85 * curr_off[1],
+                0.08 * self._pointing_vec[0] + 0.92 * curr_off[0],
+                0.08 * self._pointing_vec[1] + 0.92 * curr_off[1],
             )
         self._prev_pinch_dist = pinch_dist
 

@@ -14,7 +14,7 @@ from src.text_renderer import put_text
 class _OneEuroAxis:
     """Tek eksen için hıza duyarlı 1€ filtresi; sabitken titreşimi, hızlıyken gecikmeyi azaltır."""
 
-    def __init__(self, min_cutoff=1.25, beta=0.018, d_cutoff=1.0):
+    def __init__(self, min_cutoff=2.4, beta=0.045, d_cutoff=2.5):
         """Taban kesim frekansı (min_cutoff), hız duyarlılığı (beta) ve türev filtresini ayarlar."""
         self.min_cutoff = float(min_cutoff)
         self.beta = float(beta)
@@ -62,7 +62,7 @@ class AirCursor:
     Durumlar: DEFAULT (Normal), HOVER (Üzerinde), GRAB (Çimdik), HOLDING (Taşıma), DWELL (Bekleme).
     """
 
-    def __init__(self, min_cutoff=1.18, beta=0.022):
+    def __init__(self, min_cutoff=2.4, beta=0.045):
         """X ve Y eksenleri için bağımsız 1€ filtrelerini ve başlangıç imleç durumunu oluşturur."""
         self.x = None
         self.y = None
