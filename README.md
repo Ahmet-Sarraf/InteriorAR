@@ -46,7 +46,7 @@ Uygulamada kullanılan veri seti; gerçek zamanlı CPU tabanlı 3B çizime (Open
 | **El Takibi Modeli** | `assets/models/hand_landmarker.task` | 1 model (~7.5 MB) | Google MediaPipe Tasks Vision 21 eklem noktalı çift el algılama modeli |
 | **Kayıtlı Sahne Verileri** | `designs/` & `designs/packages/` | JSON tasarımlar | Oda profili, konum, ölçek, açı, renk, duvar ve kilit durumlarını saklar |
 
-> **Veri Kaynağı ve Birleşim:** 245 aktif mobilya; temel izometrik mobilya koleksiyonu (122 model), genişletilmiş iç mekan seti (`uhi*`, 100 model) ve modern dekorasyon/oturma setinin (`fp*`, 23 model) ortak ölçek ve Türkçe kategori şeması altında birleştirilmesiyle oluşturulmuştur.
+> **Veri Kaynağı ve Birleşim:** 245 aktif mobilya; temel izometrik mobilya koleksiyonu ([Kenney Furniture Kit](https://kenney.nl/assets/furniture-kit), 122 model), genişletilmiş iç mekan seti (`uhi*`, 100 model) ve modern dekorasyon/oturma setinin (`fp*`, 23 model) ortak ölçek ve Türkçe kategori şeması altında birleştirilmesiyle oluşturulmuştur.
 
 ### 2. Kategori Bazlı Mobilya Çeşitliliği (245 Çeşit)
 
